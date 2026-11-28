@@ -1,11 +1,12 @@
 "use strict";
 
-const CACHE_NAME = "svitlo-dnipro-shell-v1";
+const CACHE_NAME = "svitlo-dnipro-shell-v3";
 const APP_SHELL = [
   "./index.html",
   "./style.css",
   "./script.js",
   "./schedule.json",
+  "./buildings.geojson",
 ];
 
 self.addEventListener("install", (event) => {
