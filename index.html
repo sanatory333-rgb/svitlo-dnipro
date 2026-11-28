@@ -7,12 +7,14 @@
     <meta name="description" content="Графік світла Дніпро для 18 черг">
     <title>Світло Дніпро // 18 Черг</title>
     <link rel="manifest" href="manifest.json">
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
     <link rel="stylesheet" href="style.css">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" defer></script>
     <script src="script.js" defer></script>
   </head>
   <body>
-    <main class="app-shell">
+    <main class="app-shell" id="charts-view" aria-label="Графіки відключень">
       <header class="topbar">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true">✦</span>
@@ -121,5 +123,67 @@
         <span class="external-icon" aria-hidden="true">↗</span>
       </footer>
     </main>
+
+    <main class="map-view" id="map-view" aria-label="Мапа Дніпра" hidden>
+      <div id="map-canvas" class="map-canvas" aria-label="Інтерактивна 3D-мапа Дніпра"></div>
+      <div class="map-top-controls">
+        <div class="map-search-shell">
+          <label class="sr-only" for="map-address-search">Пошук адреси</label>
+          <input
+            id="map-address-search"
+            class="map-address-search"
+            type="search"
+            placeholder="Пошук адреси..."
+            autocomplete="off"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls="map-search-results"
+            aria-expanded="false"
+          >
+          <button class="map-control-button geolocate-button" id="map-geolocate" type="button" aria-label="Моє місцезнаходження" title="Моє місцезнаходження">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="7"></circle>
+              <circle cx="12" cy="12" r="2"></circle>
+              <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
+            </svg>
+          </button>
+          <div class="map-search-results" id="map-search-results" role="listbox" hidden></div>
+        </div>
+      </div>
+      <p class="map-feedback" id="map-feedback" role="status" aria-live="polite" hidden></p>
+      <div class="map-legend" aria-label="Стани графіка">
+        <span><i class="legend-swatch is-powered"></i>Є світло</span>
+        <span><i class="legend-swatch is-outage"></i>Немає</span>
+        <span><i class="legend-swatch is-soon"></i>Відключення скоро</span>
+        <span><i class="legend-swatch is-unknown"></i>Немає даних</span>
+      </div>
+
+      <section class="building-sheet" id="building-sheet" aria-labelledby="building-address" hidden>
+        <div class="sheet-heading">
+          <span class="sheet-handle" aria-hidden="true"></span>
+          <button class="sheet-close" id="map-sheet-close" type="button" aria-label="Закрити картку">×</button>
+        </div>
+        <h2 class="building-address" id="building-address"></h2>
+        <p class="building-queue" id="building-queue"></p>
+        <div class="building-status-row">
+          <span class="building-status-dot" id="building-status-dot" aria-hidden="true"></span>
+          <span class="building-status" id="building-status"></span>
+          <span class="building-countdown" id="building-countdown"></span>
+        </div>
+        <div class="sheet-timeline" id="building-timeline" aria-label="Графік на 24 години"></div>
+        <div class="sheet-time-labels" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Основна навігація" role="tablist">
+      <button class="nav-tab" id="charts-tab" type="button" role="tab" aria-selected="true" aria-controls="charts-view">
+        <span class="nav-tab-icon" aria-hidden="true">▦</span>
+        <span>Графіки</span>
+      </button>
+      <button class="nav-tab" id="map-tab" type="button" role="tab" aria-selected="false" aria-controls="map-view">
+        <span class="nav-tab-icon" aria-hidden="true">⌖</span>
+        <span>Мапа</span>
+      </button>
+    </nav>
   </body>
 </html>
