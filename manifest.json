@@ -1,0 +1,9 @@
+{
+  "name": "Світло Дніпро // 18 Черг",
+  "short_name": "Світло Дніпро",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#0a0d14",
+  "background_color": "#0a0d14"
+}

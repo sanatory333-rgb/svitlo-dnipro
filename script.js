@@ -322,4 +322,12 @@
       renderTimeline();
     }
   }, 1000);
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./service-worker.js").catch((error) => {
+        console.error("Не вдалося зареєструвати service worker:", error);
+      });
+    });
+  }
 })();
