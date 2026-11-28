@@ -182,16 +182,15 @@
   }
 
   function updateEmergencyMode() {
-    const sourceEmergency = Boolean(schedules && schedules.isEmergency === true);
-    const isEmergency = manualEmergency || sourceEmergency;
+    const isEmergency = manualEmergency;
     const scheduleUnavailable = !schedules;
     elements.emergencyToggle.checked = isEmergency;
-    elements.emergencyToggle.disabled = sourceEmergency;
+    elements.emergencyToggle.disabled = false;
     elements.emergencyBanner.hidden = !isEmergency;
     elements.normalStatus.hidden = isEmergency || scheduleUnavailable;
     elements.timelineCard.hidden = isEmergency || scheduleUnavailable;
-    elements.compareButton.disabled = isEmergency || scheduleUnavailable;
-    elements.compareButton.title = isEmergency ? "Порівняння недоступне під час екстрених відключень" : "";
+    elements.compareButton.disabled = scheduleUnavailable;
+    elements.compareButton.title = "";
     elements.compareButton.classList.toggle("is-disabled", elements.compareButton.disabled);
   }
 

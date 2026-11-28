@@ -525,7 +525,7 @@ def refresh(schedule_path: Path, dry_run: bool = False) -> None:
         "Часткові та невизначені години відображаються як відключення."
     )
     result["updated_at"] = datetime.now(KYIV).isoformat(timespec="seconds")
-    result["isEmergency"] = dtek_emergency or cek_emergency
+    result["isEmergency"] = False
     result["operators"] = {"ДТЕК": dtek, "ЦЕК": cek}
 
     if dry_run:
