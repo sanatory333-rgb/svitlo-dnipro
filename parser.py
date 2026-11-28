@@ -1,0 +1,577 @@
+#!/usr/bin/env python3
+"""Refresh schedule.json from DTEK and CEK public outage schedules."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import re
+import tempfile
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import requests
+from bs4 import BeautifulSoup
+
+
+BASE_DIR = Path(__file__).resolve().parent
+DEFAULT_SCHEDULE_PATH = BASE_DIR / "schedule.json"
+DTEK_URL = "https://www.dtek-dnem.com.ua/ua/shutdowns"
+CEK_URL = "https://cek.dp.ua/index.php/cpojivaham/vidkliuchennia.html"
+MONITOR_JSON_URL = (
+    "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/dnipro.json"
+)
+KYIV = ZoneInfo("Europe/Kyiv")
+DTEK_QUEUE_IDS = tuple(f"{number}.1" for number in range(1, 19))
+CEK_QUEUE_IDS = tuple(
+    f"{number}.{suffix}"
+    for number in range(1, 7)
+    for suffix in (1, 2)
+)
+MONTHS_UK = (
+    "січня",
+    "лютого",
+    "березня",
+    "квітня",
+    "травня",
+    "червня",
+    "липня",
+    "серпня",
+    "вересня",
+    "жовтня",
+    "листопада",
+    "грудня",
+)
+DATE_RE = re.compile(
+    r"\b(?P<day>\d{1,2})\s+(?P<month>" + "|".join(MONTHS_UK) + r")\b",
+    re.IGNORECASE,
+)
+QUEUE_RE = re.compile(
+    r"\b(?:черга\s*(?P<after>\d{1,2}\.\d)|(?P<before>\d{1,2}\.\d)\s*черга)\b",
+    re.IGNORECASE,
+)
+INTERVAL_RE = re.compile(
+    r"(?<!\d)(\d{1,2}:\d{2})\s*[-–—]\s*(\d{1,2}:\d{2})(?!\d)"
+)
+EMERGENCY_TERM_RE = re.compile(r"\b(?:екстрен\w*|аварійн\w*|ГАВ|ГОП)\b", re.IGNORECASE)
+EMERGENCY_ACTIVE_RE = re.compile(
+    r"\b(?:застосовуються|застосовується|діють|діє|тривають|введено|запроваджено)\b",
+    re.IGNORECASE,
+)
+EMERGENCY_CANCELLED_RE = re.compile(
+    r"\b(?:скасовано|скасовані|відмінено|припинено|не\s+діють|не\s+застосовуються|"
+    r"повертаємось\s+до\s+графік)\b",
+    re.IGNORECASE,
+)
+HOUR_VALUES = {
+    "yes": 1,
+    "on": 1,
+    "1": 1,
+    "no": 0,
+    "off": 0,
+    "0": 0,
+    "first": 0,
+    "second": 0,
+    "maybe": 0,
+    "mfirst": 0,
+    "msecond": 0,
+}
+
+LOGGER = logging.getLogger("schedule-parser")
+
+
+class ScheduleSourceError(RuntimeError):
+    """Raised when a source cannot provide a complete, current schedule."""
+
+
+def build_session() -> requests.Session:
+    session = requests.Session()
+    session.headers.update(
+        {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Accept": "text/html,application/json,application/xhtml+xml,"
+            "application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "uk-UA,uk;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Cache-Control": "no-cache",
+        }
+    )
+    return session
+
+
+def get_text(session: requests.Session, url: str, referer: str | None = None) -> str:
+    headers = {"Referer": referer} if referer else None
+    response = session.get(url, headers=headers, timeout=(8, 25))
+    response.raise_for_status()
+    response.encoding = response.apparent_encoding or response.encoding
+    return response.text
+
+
+def extract_js_assignment(page: str, name: str) -> dict[str, Any]:
+    marker = re.search(
+        rf"\bDisconSchedule\.{re.escape(name)}\s*=", page
+    )
+    if marker is None:
+        raise ScheduleSourceError(f"DisconSchedule.{name} was not present in the page")
+
+    start = marker.end()
+    while start < len(page) and page[start].isspace():
+        start += 1
+    if start >= len(page) or page[start] not in "[{":
+        raise ScheduleSourceError(f"DisconSchedule.{name} has no object value")
+
+    stack: list[str] = []
+    matching = {"}": "{", "]": "["}
+    quote: str | None = None
+    escaped = False
+
+    for index in range(start, len(page)):
+        character = page[index]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == quote:
+                quote = None
+            continue
+
+        if character in "\"'":
+            quote = character
+        elif character in "[{":
+            stack.append(character)
+        elif character in "}]":
+            if not stack or stack[-1] != matching[character]:
+                raise ScheduleSourceError(
+                    f"DisconSchedule.{name} has unbalanced brackets"
+                )
+            stack.pop()
+            if not stack:
+                try:
+                    value = json.loads(page[start : index + 1])
+                except json.JSONDecodeError as error:
+                    raise ScheduleSourceError(
+                        f"DisconSchedule.{name} is not valid JSON: {error}"
+                    ) from error
+                if not isinstance(value, dict):
+                    raise ScheduleSourceError(f"DisconSchedule.{name} is not an object")
+                return value
+
+    raise ScheduleSourceError(f"DisconSchedule.{name} object is incomplete")
+
+
+def source_day_data(fact: dict[str, Any]) -> dict[str, Any]:
+    raw_data = fact.get("data")
+    if not isinstance(raw_data, dict):
+        if any(re.fullmatch(r"GPV\d+\.1", key) for key in fact):
+            return fact
+        raise ScheduleSourceError("The source fact has no hourly data")
+
+    today_key = str(fact.get("today", ""))
+    if today_key in raw_data and isinstance(raw_data[today_key], dict):
+        return raw_data[today_key]
+
+    current_day = datetime.now(KYIV).date()
+    dated_entries: list[tuple[date, dict[str, Any]]] = []
+    for key, value in raw_data.items():
+        if not isinstance(value, dict):
+            continue
+        try:
+            entry_day = datetime.fromtimestamp(int(key), timezone.utc).astimezone(KYIV).date()
+        except (TypeError, ValueError, OSError):
+            continue
+        if entry_day == current_day:
+            dated_entries.append((entry_day, value))
+    if dated_entries:
+        return dated_entries[0][1]
+
+    raise ScheduleSourceError("The source does not contain today's hourly schedule")
+
+
+def hour_states(values: Any, source_name: str) -> list[int]:
+    if isinstance(values, list):
+        entries = {str(index + 1): value for index, value in enumerate(values)}
+    elif isinstance(values, dict):
+        entries = values
+    else:
+        raise ScheduleSourceError(f"{source_name} is not an hourly schedule")
+
+    states: list[int] = []
+    for hour in range(1, 25):
+        value = entries.get(str(hour))
+        if isinstance(value, dict):
+            value = value.get("state", value.get("status", value.get("value")))
+        normalized = str(value).strip().lower()
+        if normalized not in HOUR_VALUES:
+            raise ScheduleSourceError(
+                f"{source_name}, hour {hour}: unknown status {value!r}"
+            )
+        states.append(HOUR_VALUES[normalized])
+    return states
+
+
+def dtek_groups(day_data: dict[str, Any]) -> dict[str, list[int]]:
+    result: dict[str, list[int]] = {}
+    for raw_group, values in day_data.items():
+        match = re.fullmatch(r"GPV(\d{1,2})\.1", str(raw_group), re.IGNORECASE)
+        if match is None:
+            continue
+        queue = f"{int(match.group(1))}.1"
+        if queue in DTEK_QUEUE_IDS:
+            result[queue] = hour_states(values, f"ДТЕК {queue}")
+    return result
+
+
+def emergency_is_active(text: str) -> bool:
+    for statement in re.split(r"[\n.!?;]+", text or ""):
+        if (
+            EMERGENCY_TERM_RE.search(statement)
+            and EMERGENCY_ACTIVE_RE.search(statement)
+            and not EMERGENCY_CANCELLED_RE.search(statement)
+        ):
+            return True
+    return False
+
+
+def dtek_emergency_text(page: str, fact: dict[str, Any]) -> str:
+    soup = BeautifulSoup(page, "html.parser")
+    notices = [
+        node.get_text(" ", strip=True)
+        for node in soup.select(".m-attention__text, .m-attention")
+    ]
+    for key in ("attention", "message", "alert"):
+        value = fact.get(key)
+        if isinstance(value, str):
+            notices.append(value)
+        elif isinstance(value, dict) and isinstance(value.get("text"), str):
+            notices.append(value["text"])
+    return "\n".join(notices)
+
+
+def parse_dtek_page(page: str) -> tuple[dict[str, list[int]], bool]:
+    if "Incapsula_Resource" in page and "DisconSchedule.fact" not in page:
+        raise ScheduleSourceError("ДТЕК returned an anti-bot page, not schedule data")
+    fact = extract_js_assignment(page, "fact")
+    groups = dtek_groups(source_day_data(fact))
+    missing = [queue for queue in DTEK_QUEUE_IDS if queue not in groups]
+    if missing:
+        raise ScheduleSourceError(f"ДТЕК page is missing queues: {', '.join(missing)}")
+    return groups, emergency_is_active(dtek_emergency_text(page, fact))
+
+
+def check_monitor_freshness(data: dict[str, Any]) -> None:
+    raw_updated = data.get("lastUpdated")
+    if not isinstance(raw_updated, str):
+        raise ScheduleSourceError("The open monitor JSON has no lastUpdated timestamp")
+    try:
+        updated = datetime.fromisoformat(raw_updated.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ScheduleSourceError("The open monitor timestamp is invalid") from error
+    if updated.tzinfo is None:
+        raise ScheduleSourceError("The open monitor timestamp has no timezone")
+
+    age = datetime.now(timezone.utc) - updated.astimezone(timezone.utc)
+    if age < timedelta(minutes=-10) or age > timedelta(hours=30):
+        raise ScheduleSourceError(f"The open monitor data is stale ({age})")
+
+
+def parse_monitor_dtek(data: dict[str, Any]) -> tuple[dict[str, list[int]], bool]:
+    check_monitor_freshness(data)
+    fact = data.get("fact")
+    if not isinstance(fact, dict):
+        raise ScheduleSourceError("The open monitor JSON has no fact object")
+    groups = dtek_groups(source_day_data(fact))
+    missing = [queue for queue in DTEK_QUEUE_IDS if queue not in groups]
+    if missing:
+        raise ScheduleSourceError(
+            f"The open monitor is missing ДТЕК queues: {', '.join(missing)}"
+        )
+    attention = data.get("attention")
+    alert_text = attention.get("text", "") if isinstance(attention, dict) else ""
+    return groups, emergency_is_active(alert_text)
+
+
+def fetch_dtek(session: requests.Session) -> tuple[dict[str, list[int]], bool]:
+    try:
+        page = get_text(session, DTEK_URL)
+        groups, emergency = parse_dtek_page(page)
+        LOGGER.info("Loaded all 18 DТЕК queues from the operator page")
+        return groups, emergency
+    except (requests.RequestException, ScheduleSourceError) as error:
+        LOGGER.warning("ДТЕК page unavailable or incomplete: %s", error)
+
+    monitor = session.get(MONITOR_JSON_URL, timeout=(8, 25))
+    monitor.raise_for_status()
+    try:
+        data = monitor.json()
+    except ValueError as error:
+        raise ScheduleSourceError("The open monitor did not return valid JSON") from error
+    if not isinstance(data, dict):
+        raise ScheduleSourceError("The open monitor JSON root is not an object")
+    groups, emergency = parse_monitor_dtek(data)
+    LOGGER.info("Loaded all 18 ДТЕК queues from the open monitoring JSON fallback")
+    return groups, emergency
+
+
+def current_day_sections(text: str, current_day: date) -> list[str]:
+    month = MONTHS_UK[current_day.month - 1]
+    current_date_re = re.compile(
+        rf"\b0?{current_day.day}\s+{re.escape(month)}\b", re.IGNORECASE
+    )
+    matches = list(current_date_re.finditer(text))
+    if not matches:
+        raise ScheduleSourceError(
+            f"ЦЕК page has no schedule announcement for {current_day:%d.%m.%Y}"
+        )
+
+    sections: list[str] = []
+    for match in matches:
+        end = len(text)
+        for next_date in DATE_RE.finditer(text, match.end()):
+            parsed_month = MONTHS_UK.index(next_date.group("month").lower()) + 1
+            if (int(next_date.group("day")), parsed_month) != (
+                current_day.day,
+                current_day.month,
+            ):
+                end = next_date.start()
+                break
+        sections.append(text[match.start() : end])
+    return sections
+
+
+def parse_clock(value: str) -> int:
+    hour_text, minute_text = value.split(":")
+    hour, minute = int(hour_text), int(minute_text)
+    if minute not in (0, 30) or hour > 24 or (hour == 24 and minute != 0):
+        raise ScheduleSourceError(f"Unsupported ЦЕК time value: {value}")
+    return hour * 60 + minute
+
+
+def states_from_intervals(intervals: list[tuple[str, str]], queue: str) -> list[int]:
+    states = [1] * 24
+    for start_text, end_text in intervals:
+        start = parse_clock(start_text)
+        end = parse_clock(end_text)
+        if start == end:
+            raise ScheduleSourceError(f"ЦЕК {queue}: zero-length interval")
+        if end < start:
+            end += 24 * 60
+
+        for hour in range(24):
+            hour_start = hour * 60
+            hour_end = hour_start + 60
+            overlaps = any(
+                start < hour_end + day_offset and end > hour_start + day_offset
+                for day_offset in (0, 24 * 60)
+            )
+            if overlaps:
+                states[hour] = 0
+    return states
+
+
+def parse_cek_section(section: str) -> dict[str, list[int]]:
+    matches = list(QUEUE_RE.finditer(section))
+    groups: dict[str, list[int]] = {}
+    for index, match in enumerate(matches):
+        queue = match.group("after") or match.group("before")
+        if queue not in CEK_QUEUE_IDS or queue in groups:
+            continue
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(section)
+        intervals = INTERVAL_RE.findall(section[match.end() : end])
+        if intervals:
+            groups[queue] = states_from_intervals(intervals, queue)
+    return groups
+
+
+def parse_cek_page(page: str) -> tuple[dict[str, list[int]], bool]:
+    soup = BeautifulSoup(page, "html.parser")
+    text = soup.get_text("\n", strip=True)
+    sections = current_day_sections(text, datetime.now(KYIV).date())
+    parsed_sections = [(parse_cek_section(section), section) for section in sections]
+    groups, emergency_text = max(parsed_sections, key=lambda item: len(item[0]))
+    missing = [queue for queue in CEK_QUEUE_IDS if queue not in groups]
+    if missing:
+        raise ScheduleSourceError(
+            "ЦЕК page does not publish all 12 requested queue groups; missing: "
+            + ", ".join(missing)
+        )
+    return groups, emergency_is_active(emergency_text)
+
+
+def parse_monitor_cek(data: dict[str, Any]) -> tuple[dict[str, list[int]], bool]:
+    check_monitor_freshness(data)
+    fact = data.get("fact")
+    if not isinstance(fact, dict):
+        raise ScheduleSourceError("The open monitor JSON has no fact object")
+    day_data = source_day_data(fact)
+    groups: dict[str, list[int]] = {}
+    for raw_group, values in day_data.items():
+        match = re.fullmatch(r"GPV100([1-6])\.([12])", str(raw_group), re.IGNORECASE)
+        if match is None:
+            continue
+        queue = f"{int(match.group(1))}.{match.group(2)}"
+        if queue in CEK_QUEUE_IDS:
+            groups[queue] = hour_states(values, f"ЦЕК {queue}")
+    missing = [queue for queue in CEK_QUEUE_IDS if queue not in groups]
+    if missing:
+        raise ScheduleSourceError(
+            "The open monitor also lacks the requested 12 ЦЕК queues: "
+            + ", ".join(missing)
+        )
+    attention = data.get("attention")
+    alert_text = attention.get("text", "") if isinstance(attention, dict) else ""
+    return groups, emergency_is_active(alert_text)
+
+
+def fetch_cek(session: requests.Session) -> tuple[dict[str, list[int]], bool]:
+    try:
+        page = get_text(session, CEK_URL, referer="https://cek.dp.ua/")
+        groups, emergency = parse_cek_page(page)
+        LOGGER.info("Loaded all 12 ЦЕК queues from the operator page")
+        return groups, emergency
+    except (requests.RequestException, ScheduleSourceError) as error:
+        LOGGER.warning("ЦЕК page unavailable or incomplete: %s", error)
+
+    monitor = session.get(MONITOR_JSON_URL, timeout=(8, 25))
+    monitor.raise_for_status()
+    try:
+        data = monitor.json()
+    except ValueError as error:
+        raise ScheduleSourceError("The open monitor did not return valid JSON") from error
+    if not isinstance(data, dict):
+        raise ScheduleSourceError("The open monitor JSON root is not an object")
+    groups, emergency = parse_monitor_cek(data)
+    LOGGER.info("Loaded all 12 ЦЕК queues from the open monitoring JSON fallback")
+    return groups, emergency
+
+
+def validate_existing_schedule(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise ScheduleSourceError("schedule.json root must be an object")
+    if not isinstance(data.get("isEmergency"), bool):
+        raise ScheduleSourceError("schedule.json isEmergency must be a boolean")
+    if not isinstance(data.get("updated_at"), str):
+        raise ScheduleSourceError("schedule.json updated_at must be a string")
+    operators = data.get("operators")
+    if not isinstance(operators, dict):
+        raise ScheduleSourceError("schedule.json has no operators object")
+    queue_ids_by_operator = {
+        "ДТЕК": DTEK_QUEUE_IDS,
+        "ЦЕК": CEK_QUEUE_IDS,
+    }
+    for operator, queue_ids in queue_ids_by_operator.items():
+        operator_data = operators.get(operator)
+        if not isinstance(operator_data, dict):
+            raise ScheduleSourceError(f"schedule.json has no {operator} schedules")
+        if set(operator_data) != set(queue_ids):
+            raise ScheduleSourceError(
+                f"schedule.json {operator} queues do not match the expected queue set"
+            )
+        for queue in queue_ids:
+            values = operator_data.get(queue)
+            if (
+                not isinstance(values, list)
+                or len(values) != 24
+                or any(value not in (0, 1) or isinstance(value, bool) for value in values)
+            ):
+                raise ScheduleSourceError(
+                    f"schedule.json has invalid {operator} queue {queue}"
+                )
+    return data
+
+
+def write_json_atomically(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = temporary_file.name
+            json.dump(data, temporary_file, ensure_ascii=False, indent=2)
+            temporary_file.write("\n")
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            os.unlink(temporary_path)
+
+
+def refresh(schedule_path: Path, dry_run: bool = False) -> None:
+    with schedule_path.open("r", encoding="utf-8") as schedule_file:
+        existing = validate_existing_schedule(json.load(schedule_file))
+
+    session = build_session()
+    dtek, dtek_emergency = fetch_dtek(session)
+    cek, cek_emergency = fetch_cek(session)
+
+    result = dict(existing)
+    result["description"] = (
+        "Погодинний графік: 1 — світло є, 0 — відключення. "
+        "Часткові та невизначені години відображаються як відключення."
+    )
+    result["updated_at"] = datetime.now(KYIV).isoformat(timespec="seconds")
+    result["isEmergency"] = dtek_emergency or cek_emergency
+    result["operators"] = {"ДТЕК": dtek, "ЦЕК": cek}
+
+    if dry_run:
+        LOGGER.info(
+            "Dry run successful: ДТЕК has 18 queues, ЦЕК has 12; isEmergency=%s",
+            result["isEmergency"],
+        )
+        return
+
+    write_json_atomically(schedule_path, result)
+    LOGGER.info("Updated %s at %s", schedule_path, result["updated_at"])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--schedule",
+        type=Path,
+        default=DEFAULT_SCHEDULE_PATH,
+        help="schedule.json path (default: next to parser.py)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="fetch and validate sources without writing schedule.json",
+    )
+    args = parser.parse_args()
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    try:
+        refresh(args.schedule, args.dry_run)
+    except (
+        OSError,
+        json.JSONDecodeError,
+        requests.RequestException,
+        ScheduleSourceError,
+        ValueError,
+    ) as error:
+        LOGGER.error("Update aborted; %s was left unchanged: %s", args.schedule, error)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
