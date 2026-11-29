@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#0a0d14">
     <meta name="description" content="Графік світла Дніпро для 18 черг">
-    <title>Світло Дніпро // 18 Черг</title>
+    <title>Svitlo_Dnipro // 18 Черг</title>
     <link rel="manifest" href="manifest.json">
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
     <link rel="stylesheet" href="style.css">
@@ -16,11 +16,11 @@
   <body>
     <main class="app-shell" id="charts-view" aria-label="Графіки відключень">
       <header class="topbar">
-        <div class="brand">
+        <div class="brand" id="brand-home" role="button" tabindex="0" aria-label="На главную — Графіки">
           <span class="brand-mark" aria-hidden="true">✦</span>
           <div>
             <p class="eyebrow">ДНІПРО · ГРАФІКИ</p>
-            <h1>Світло Дніпро <span>// 18 Черг</span></h1>
+            <h1>Svitlo_Dnipro <span>// 18 Черг</span></h1>
           </div>
         </div>
         <label class="operator-control">
@@ -83,7 +83,12 @@
           </div>
         </div>
         <div class="timeline" id="timeline" aria-label="Погодинний графік"></div>
-        <p class="demo-note">Демонстраційний графік · місцевий час</p>
+        <div class="timeline-footer">
+          <p class="demo-note">Демонстраційний графік · місцевий час</p>
+          <button class="details-button" id="details-button" type="button" aria-haspopup="dialog" aria-controls="details-dialog">
+            Докладніше
+          </button>
+        </div>
       </section>
 
       <button
@@ -112,6 +117,18 @@
         <div class="overlap-hours" id="overlap-hours" aria-live="polite"></div>
       </dialog>
 
+      <dialog class="details-dialog" id="details-dialog" aria-labelledby="details-title">
+        <div class="dialog-header">
+          <div>
+            <p class="eyebrow">ЧЕРГА <span id="details-queue">1.1</span></p>
+            <h2 id="details-title">Інтервали на добу</h2>
+          </div>
+          <button class="close-button" id="close-details" type="button" aria-label="Закрити">×</button>
+        </div>
+        <p class="details-date" id="details-date"></p>
+        <div class="details-intervals" id="details-intervals" aria-live="polite"></div>
+      </dialog>
+
       <footer class="service-card">
         <span class="service-icon" aria-hidden="true">⚡</span>
         <div class="service-copy">
@@ -122,10 +139,145 @@
         </div>
         <span class="external-icon" aria-hidden="true">↗</span>
       </footer>
+
+      <section class="donation-card" aria-labelledby="donation-title">
+        <div class="donation-card-heading">
+          <span class="donation-icon" aria-hidden="true">☕</span>
+          <div class="donation-copy">
+            <h2 id="donation-title">Підтримати автора</h2>
+            <p>На каву та розвиток проєкту</p>
+          </div>
+          <span class="monobank-badge">Монобанк</span>
+        </div>
+        <button
+          class="donation-copy-button"
+          id="copy-donation-card"
+          type="button"
+          aria-label="Скопіювати номер картки Монобанк"
+        >
+          <span id="donation-card-label">4874 0700 2379 9156</span>
+          <svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="8" y="8" width="12" height="12" rx="2"></rect>
+            <path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"></path>
+          </svg>
+        </button>
+      </section>
     </main>
+
+    <main class="settings-view app-shell" id="settings-view" aria-label="Налаштування" hidden>
+      <header class="settings-header">
+        <p class="eyebrow">ПЕРСОНАЛЬНІ ПАРАМЕТРИ</p>
+        <h1>Налаштування</h1>
+      </header>
+
+      <section class="settings-card" aria-labelledby="theme-title">
+        <div class="settings-section-heading">
+          <div>
+            <h2 id="theme-title">Тема оформлення</h2>
+            <p>Оберіть вигляд застосунку</p>
+          </div>
+          <span class="settings-icon" aria-hidden="true">◐</span>
+        </div>
+        <div class="theme-options" id="theme-options" role="radiogroup" aria-label="Тема оформлення">
+          <button class="theme-option" type="button" role="radio" aria-checked="true" data-theme-value="default">
+            <span class="theme-swatch theme-swatch-default" aria-hidden="true"></span>
+            <span>Сіра <small>(Стандарт)</small></span>
+          </button>
+          <button class="theme-option" type="button" role="radio" aria-checked="false" data-theme-value="oled">
+            <span class="theme-swatch theme-swatch-oled" aria-hidden="true"></span>
+            <span>Чорна <small>(OLED)</small></span>
+          </button>
+          <button class="theme-option" type="button" role="radio" aria-checked="false" data-theme-value="light">
+            <span class="theme-swatch theme-swatch-light" aria-hidden="true"></span>
+            <span>Біла <small>(Світла)</small></span>
+          </button>
+        </div>
+      </section>
+
+      <section class="settings-card" aria-labelledby="notifications-title">
+        <div class="settings-section-heading">
+          <div>
+            <h2 id="notifications-title">Оповіщення</h2>
+            <p>Нагадування про зміну графіка</p>
+          </div>
+          <label class="switch">
+            <input id="notifications-toggle" type="checkbox" aria-label="Увімкнути сповіщення">
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <p class="permission-status" id="notification-permission" role="status" aria-live="polite"></p>
+
+        <div class="alert-time-setting">
+          <h3>До увімкнення світла</h3>
+          <div class="alert-choices" role="group" aria-label="Час нагадування до увімкнення">
+            <button class="alert-choice" type="button" data-alert-type="on" data-alert-minutes="60">За 1 год</button>
+            <button class="alert-choice" type="button" data-alert-type="on" data-alert-minutes="30">За 30 хв</button>
+            <button class="alert-choice" type="button" data-alert-type="on" data-alert-minutes="10">За 10 хв</button>
+            <button class="alert-choice" type="button" data-alert-type="on" data-alert-minutes="custom">Свій час</button>
+          </div>
+          <label class="custom-time" id="on-custom-wrap" hidden>
+            <span>Свій час <small>1–1440 хв.</small></span>
+            <input id="on-custom-minutes" type="number" min="1" max="1440" step="1" inputmode="numeric">
+          </label>
+        </div>
+
+        <div class="alert-time-setting">
+          <h3>До відключення світла</h3>
+          <div class="alert-choices" role="group" aria-label="Час нагадування до відключення">
+            <button class="alert-choice" type="button" data-alert-type="off" data-alert-minutes="60">За 1 год</button>
+            <button class="alert-choice" type="button" data-alert-type="off" data-alert-minutes="30">За 30 хв</button>
+            <button class="alert-choice" type="button" data-alert-type="off" data-alert-minutes="10">За 10 хв</button>
+            <button class="alert-choice" type="button" data-alert-type="off" data-alert-minutes="custom">Свій час</button>
+          </div>
+          <label class="custom-time" id="off-custom-wrap" hidden>
+            <span>Свій час <small>1–1440 хв.</small></span>
+            <input id="off-custom-minutes" type="number" min="1" max="1440" step="1" inputmode="numeric">
+          </label>
+        </div>
+      </section>
+
+      <section class="settings-card" aria-labelledby="signal-title">
+        <div class="settings-section-heading">
+          <div>
+            <h2 id="signal-title">Звук і вібросигнал</h2>
+            <p>Налаштуйте сигнал нагадувань</p>
+          </div>
+          <span class="settings-icon" aria-hidden="true">♫</span>
+        </div>
+        <label class="settings-toggle-row">
+          <span>Вібросигнал</span>
+          <span class="switch">
+            <input id="vibration-toggle" type="checkbox" aria-label="Увімкнути вібросигнал">
+            <span class="switch-track" aria-hidden="true"></span>
+          </span>
+        </label>
+        <div class="volume-control">
+          <label for="notification-volume">Гучність сигналу <output id="volume-value" for="notification-volume">60%</output></label>
+          <input id="notification-volume" type="range" min="0" max="100" step="1" value="60">
+        </div>
+        <button class="test-signal-button" id="test-signal" type="button">Тест звуку та вібро</button>
+      </section>
+
+      <section class="support-card" aria-labelledby="support-title">
+        <span class="support-icon" aria-hidden="true">?</span>
+        <div>
+          <h2 id="support-title">Підтримка та баг-репорти</h2>
+          <p>Помітили помилку або маєте пропозицію? Напишіть нам — це допоможе покращити застосунок.</p>
+          <a class="support-link" id="support-link" href="https://t.me/MrJackq" target="_blank" rel="noopener noreferrer">
+            Написати @MrJackq <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+      </section>
+    </main>
+
+    <div class="app-toast" id="app-toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 
     <main class="map-view" id="map-view" aria-label="Мапа Дніпра" hidden>
       <div id="map-canvas" class="map-canvas" aria-label="Інтерактивна 3D-мапа Дніпра"></div>
+      <button class="map-refresh-button" id="refresh-schedule" type="button">
+        <span class="refresh-icon" aria-hidden="true">↻</span>
+        Оновити дані
+      </button>
       <div class="map-top-controls">
         <div class="map-search-shell">
           <label class="sr-only" for="map-address-search">Пошук адреси</label>
@@ -183,6 +335,10 @@
       <button class="nav-tab" id="map-tab" type="button" role="tab" aria-selected="false" aria-controls="map-view">
         <span class="nav-tab-icon" aria-hidden="true">⌖</span>
         <span>Мапа</span>
+      </button>
+      <button class="nav-tab" id="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-view">
+        <span class="nav-tab-icon" aria-hidden="true">⚙</span>
+        <span>Налаштування</span>
       </button>
     </nav>
   </body>
