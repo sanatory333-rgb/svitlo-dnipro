@@ -1973,6 +1973,84 @@ h1 span {
   text-decoration: underline;
 }
 
+.app-download-card {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid rgba(168, 85, 247, 0.3);
+  border-radius: 15px;
+  background:
+    linear-gradient(135deg, rgba(168, 85, 247, 0.1), transparent 72%),
+    var(--card);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+}
+
+.settings-view .app-download-card {
+  margin: 0 0 12px;
+}
+
+.app-download-card h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.app-download-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.app-download-button {
+  display: flex;
+  width: 100%;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.4;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+
+.app-download-button:focus-visible {
+  outline: 2px solid #c084fc;
+  outline-offset: 2px;
+}
+
+.app-download-primary {
+  border-color: rgba(168, 85, 247, 0.65);
+  background: linear-gradient(135deg, #9333ea, #7e22ce);
+  color: #fff;
+}
+
+.app-download-primary:hover {
+  border-color: #c084fc;
+  background: linear-gradient(135deg, #a855f7, #9333ea);
+}
+
+.app-download-secondary {
+  background: var(--card-raised);
+  color: var(--text);
+}
+
+.app-download-secondary:hover {
+  border-color: var(--purple);
+  background: rgba(168, 85, 247, 0.1);
+}
+
+.app-install-tip {
+  margin: 2px 2px 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.55;
+}
+
 :root[data-theme="oled"] {
   --background: #000000;
   --card: #09090b;
@@ -2222,4 +2300,26 @@ h1 span {
   border-color: rgba(124, 58, 237, 0.2);
   background: linear-gradient(135deg, rgba(124, 58, 237, 0.14), rgba(124, 58, 237, 0.05));
   color: #5b21b6;
+}
+
+:root[data-theme="light"] .app-download-primary {
+  border-color: #6d28d9;
+  background: linear-gradient(135deg, #7e22ce, #6d28d9);
+  color: #fff;
+}
+
+:root[data-theme="light"] .app-download-secondary {
+  border-color: rgba(24, 24, 27, 0.15);
+  background: #f4f4f5;
+  color: #27272a;
+}
+
+@media (display-mode: standalone) {
+  .app-download-card {
+    display: none;
+  }
+}
+
+.is-standalone .app-download-card {
+  display: none;
 }

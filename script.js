@@ -1,6 +1,11 @@
 (() => {
   "use strict";
 
+  const isStandaloneDisplayMode =
+    (typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches) ||
+    window.navigator.standalone === true;
+  if (isStandaloneDisplayMode) document.documentElement.classList.add("is-standalone");
+
   const queueIdsByOperator = {
     ДТЕК: Array.from({ length: 18 }, (_, index) => `${index + 1}.1`),
     ЦЕК: Array.from({ length: 12 }, (_, index) => {
@@ -1703,6 +1708,27 @@
       event.preventDefault();
       telegram.openTelegramLink("https://t.me/MrJackq");
     }
+  });
+  document.querySelectorAll(".app-download-link").forEach((link) => {
+    link.addEventListener("click", (event) => {
+      const telegram = getTelegramWebApp();
+      if (!telegram || typeof telegram.openLink !== "function") return;
+      event.preventDefault();
+      telegram.openLink(new URL("SvitloDnipro.apk", window.location.href).href);
+    });
+  });
+  document.querySelectorAll(".app-install-help-button").forEach((button) => {
+    button.addEventListener("click", () => {
+      const helpId = button.getAttribute("aria-controls");
+      const help = helpId ? document.getElementById(helpId) : null;
+      if (!help) {
+        console.error("Не знайдено підказку встановлення для iPhone:", helpId);
+        return;
+      }
+      const expanded = button.getAttribute("aria-expanded") !== "true";
+      button.setAttribute("aria-expanded", String(expanded));
+      help.hidden = !expanded;
+    });
   });
   document.addEventListener("click", openServiceLink);
 

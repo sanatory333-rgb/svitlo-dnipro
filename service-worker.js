@@ -1,10 +1,11 @@
 "use strict";
 
-const CACHE_NAME = "svitlo-dnipro-shell-v11";
+const CACHE_NAME = "svitlo-dnipro-shell-v12";
 const APP_SHELL = [
   "./index.html",
   "./style.css",
   "./script.js",
+  "./SvitloDnipro.apk",
   "./addresses.json",
   "./schedule.json",
 ];
