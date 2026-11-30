@@ -41,12 +41,35 @@
         </label>
       </section>
 
+      <button
+        class="address-search-trigger"
+        id="address-search-trigger"
+        type="button"
+        aria-haspopup="dialog"
+        aria-controls="address-dialog"
+      >
+        <span class="address-search-icon" aria-hidden="true">🔍</span>
+        <span>Дізнатися свою чергу за адресою</span>
+        <span class="address-search-arrow" aria-hidden="true">›</span>
+      </button>
+
       <section class="queue-section" aria-labelledby="queue-title">
         <div class="section-heading">
           <h2 id="queue-title">Оберіть свою чергу</h2>
           <span class="section-note">18 черг</span>
         </div>
         <div class="queue-grid" id="queue-grid" role="group" aria-label="Черги відключень"></div>
+      </section>
+
+      <section class="quick-locations" aria-labelledby="quick-locations-title">
+        <div class="quick-locations-heading">
+          <h2 id="quick-locations-title">Швидкі локації</h2>
+          <span class="quick-locations-count" id="quick-locations-count"></span>
+        </div>
+        <div class="quick-location-list" id="quick-location-list"></div>
+        <button class="quick-location-add" id="quick-location-add" type="button">
+          + Зберегти поточну
+        </button>
       </section>
 
       <section class="status-card" id="status-card" aria-live="polite">
@@ -111,11 +134,17 @@
           </div>
         </div>
         <div class="timeline" id="timeline" aria-label="Погодинний графік"></div>
+        <p class="timeline-balance" id="timeline-balance" aria-live="polite"></p>
         <div class="timeline-footer">
           <p class="demo-note">Демонстраційний графік · місцевий час</p>
-          <button class="details-button" id="details-button" type="button" aria-haspopup="dialog" aria-controls="details-dialog">
-            Докладніше
-          </button>
+          <div class="timeline-actions">
+            <button class="details-button" id="details-button" type="button" aria-haspopup="dialog" aria-controls="details-dialog">
+              Докладніше
+            </button>
+            <button class="share-button" id="share-schedule-button" type="button">
+              📤 Поділитися графіком
+            </button>
+          </div>
         </div>
       </section>
 
@@ -155,6 +184,100 @@
         </div>
         <p class="details-date" id="details-date"></p>
         <div class="details-intervals" id="details-intervals" aria-live="polite"></div>
+      </dialog>
+
+      <dialog class="address-dialog" id="address-dialog" aria-labelledby="address-dialog-title">
+        <div class="dialog-header">
+          <div>
+            <p class="eyebrow">ПОШУК ЗА АДРЕСОЮ</p>
+            <h2 id="address-dialog-title">Дізнатися свою чергу</h2>
+          </div>
+          <button class="close-button" id="close-address-dialog" type="button" aria-label="Закрити">×</button>
+        </div>
+        <div class="address-search-fields">
+          <div class="address-field">
+            <label class="friend-select-label" for="address-street-input">Вулиця</label>
+            <input
+              class="address-input"
+              id="address-street-input"
+              type="text"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-controls="address-street-suggestions"
+              autocomplete="off"
+              autocapitalize="words"
+              spellcheck="false"
+              placeholder="Наприклад, Батумська"
+            >
+            <div
+              class="address-street-suggestions"
+              id="address-street-suggestions"
+              role="listbox"
+              aria-label="Вулиці"
+              hidden
+            ></div>
+          </div>
+          <div class="address-field">
+            <label class="friend-select-label" for="address-house-input">Номер будинку</label>
+            <input
+              class="address-input"
+              id="address-house-input"
+              type="text"
+              list="address-house-options"
+              autocomplete="off"
+              disabled
+              placeholder="Спочатку оберіть вулицю"
+            >
+            <datalist id="address-house-options"></datalist>
+          </div>
+        </div>
+        <p class="address-search-hint" id="address-search-hint" role="status" aria-live="polite">
+          Введіть щонайменше 2 символи назви вулиці.
+        </p>
+        <section class="address-result" id="address-result" aria-live="polite" hidden>
+          <p class="address-result-queue" id="address-result-queue"></p>
+          <p class="address-result-status" id="address-result-status"></p>
+          <button class="address-select-button" id="address-select-queue" type="button">
+            Обрати цю чергу
+          </button>
+        </section>
+      </dialog>
+
+      <dialog class="quick-location-dialog" id="quick-location-dialog" aria-labelledby="quick-location-dialog-title">
+        <div class="dialog-header">
+          <div>
+            <p class="eyebrow">ШВИДКІ ЛОКАЦІЇ</p>
+            <h2 id="quick-location-dialog-title">Зберегти чергу</h2>
+          </div>
+          <button class="close-button" id="close-quick-location-dialog" type="button" aria-label="Закрити">×</button>
+        </div>
+        <p class="quick-location-current" id="quick-location-current"></p>
+        <div class="quick-location-presets" role="group" aria-label="Готові назви">
+          <button type="button" data-quick-location-icon="🏠" data-quick-location-name="Дім">🏠 Дім</button>
+          <button type="button" data-quick-location-icon="💼" data-quick-location-name="Робота">💼 Робота</button>
+          <button type="button" data-quick-location-icon="❤️" data-quick-location-name="Батьки">❤️ Батьки</button>
+        </div>
+        <form class="quick-location-form" id="quick-location-form">
+          <label class="friend-select-label" for="quick-location-icon">Іконка</label>
+          <select class="friend-select" id="quick-location-icon">
+            <option value="🏠">🏠 Дім</option>
+            <option value="💼">💼 Робота</option>
+            <option value="❤️">❤️ Батьки</option>
+            <option value="📍">📍 Інше</option>
+          </select>
+          <label class="friend-select-label" for="quick-location-name">Назва</label>
+          <input
+            class="address-input"
+            id="quick-location-name"
+            type="text"
+            maxlength="28"
+            required
+            autocomplete="off"
+            placeholder="Наприклад, Дача"
+          >
+          <button class="quick-location-save" type="submit">Зберегти локацію</button>
+        </form>
       </dialog>
 
       <footer class="service-card">

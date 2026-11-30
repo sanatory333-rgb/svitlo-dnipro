@@ -9,19 +9,47 @@
       return `${group}.${phase}`;
     }),
   };
+  const streetTypePrefix = /^(?:(?:вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|провулок|пров\.?|переулок|пер\.?|бульвар|бульв\.?|площа|пл\.?|набережна|наб\.?|узвіз|спуск|шосе|тупик|туп\.?|проїзд)\s*)/iu;
+  const streetTypeSuffix = /\s+(?:вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|провулок|пров\.?|переулок|пер\.?|бульвар|бульв\.?|площа|пл\.?|набережна|наб\.?|узвіз|спуск|шосе|тупик|туп\.?|проїзд)$/iu;
+  const houseLetterMap = {
+    a: "а",
+    b: "в",
+    c: "с",
+    e: "е",
+    h: "н",
+    i: "і",
+    k: "к",
+    m: "о",
+    o: "м",
+    p: "р",
+    t: "т",
+    x: "х",
+    y: "у",
+  };
   const elements = {
     queueGrid: document.getElementById("queue-grid"),
     queueCount: document.querySelector(".section-note"),
     brandQueueCount: document.querySelector("h1 span"),
+    quickLocationList: document.getElementById("quick-location-list"),
+    quickLocationsCount: document.getElementById("quick-locations-count"),
+    quickLocationAdd: document.getElementById("quick-location-add"),
+    quickLocationDialog: document.getElementById("quick-location-dialog"),
+    closeQuickLocationDialog: document.getElementById("close-quick-location-dialog"),
+    quickLocationCurrent: document.getElementById("quick-location-current"),
+    quickLocationForm: document.getElementById("quick-location-form"),
+    quickLocationIcon: document.getElementById("quick-location-icon"),
+    quickLocationName: document.getElementById("quick-location-name"),
     queueLabel: document.getElementById("current-queue-label"),
     powerStatus: document.getElementById("power-status"),
     countdownLabel: document.getElementById("countdown-label"),
     countdown: document.getElementById("countdown"),
     nextSwitch: document.getElementById("next-switch"),
     timeline: document.getElementById("timeline"),
+    timelineBalance: document.getElementById("timeline-balance"),
     timelineDate: document.getElementById("timeline-date"),
     brandHome: document.getElementById("brand-home"),
     detailsButton: document.getElementById("details-button"),
+    shareScheduleButton: document.getElementById("share-schedule-button"),
     detailsDialog: document.getElementById("details-dialog"),
     closeDetails: document.getElementById("close-details"),
     detailsQueue: document.getElementById("details-queue"),
@@ -32,6 +60,18 @@
     operationalAlert: document.getElementById("operational-alert"),
     complaintToggle: document.getElementById("complaint-toggle"),
     complaintProviders: document.getElementById("complaint-providers"),
+    addressSearchTrigger: document.getElementById("address-search-trigger"),
+    addressDialog: document.getElementById("address-dialog"),
+    closeAddressDialog: document.getElementById("close-address-dialog"),
+    addressStreetInput: document.getElementById("address-street-input"),
+    addressStreetSuggestions: document.getElementById("address-street-suggestions"),
+    addressHouseInput: document.getElementById("address-house-input"),
+    addressHouseOptions: document.getElementById("address-house-options"),
+    addressSearchHint: document.getElementById("address-search-hint"),
+    addressResult: document.getElementById("address-result"),
+    addressResultQueue: document.getElementById("address-result-queue"),
+    addressResultStatus: document.getElementById("address-result-status"),
+    addressSelectQueue: document.getElementById("address-select-queue"),
     normalStatus: document.getElementById("normal-status"),
     timelineCard: document.getElementById("timeline-card"),
     scheduleError: document.getElementById("schedule-error"),
@@ -64,7 +104,12 @@
   };
 
   let schedules = null;
+  let addressIndex = null;
+  let addressIndexPromise = null;
+  let selectedAddressStreet = "";
+  let currentAddressResult = null;
   const minuteScheduleCache = new WeakMap();
+  const dayIntervalsCache = new WeakMap();
   const transitionScheduleCache = new WeakMap();
   const defaultAlertSettings = {
     enabled: false,
@@ -81,6 +126,7 @@
   let toastTimeout = 0;
   let donationCopyResetTimeout = 0;
   let selectedQueue = readStoredQueue(elements.operatorSelect.value);
+  let quickLocations = readQuickLocations();
   let manualEmergency = false;
   elements.emergencyToggle.checked = false;
 
@@ -106,6 +152,41 @@
       window.localStorage.setItem("svitlo-dnipro-queue", queue);
     } catch (error) {
       console.warn("Не вдалося зберегти вибрану чергу:", error);
+    }
+  }
+
+  function readQuickLocations() {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem("svitlo-dnipro-quick-locations") || "[]");
+      if (!Array.isArray(saved)) throw new Error("Очікувався список локацій");
+      return saved.filter((location) =>
+        location &&
+        typeof location === "object" &&
+        ["ДТЕК", "ЦЕК"].includes(location.provider) &&
+        queueIdsForOperator(location.provider).includes(location.queue) &&
+        typeof location.icon === "string" &&
+        typeof location.name === "string" &&
+        location.name.trim().length > 0
+      ).slice(0, 3).map((location) => ({
+        provider: location.provider,
+        queue: location.queue,
+        icon: location.icon.slice(0, 8),
+        name: location.name.trim().slice(0, 28),
+      }));
+    } catch (error) {
+      console.warn("Не вдалося прочитати швидкі локації:", error);
+      return [];
+    }
+  }
+
+  function persistQuickLocations() {
+    try {
+      window.localStorage.setItem("svitlo-dnipro-quick-locations", JSON.stringify(quickLocations));
+      return true;
+    } catch (error) {
+      console.error("Не вдалося зберегти швидкі локації:", error);
+      showToast("Не вдалося зберегти локацію. Перевірте вільне місце у сховищі.");
+      return false;
     }
   }
 
@@ -197,8 +278,301 @@
     return [hours, minutes, seconds].map((value) => String(value).padStart(2, "0")).join(":");
   }
 
-  function scheduleFor(queue) {
-    return schedules.operators[elements.operatorSelect.value][queue];
+  function scheduleFor(queue, provider = elements.operatorSelect.value) {
+    return schedules.operators[provider][queue];
+  }
+
+  function renderQuickLocations() {
+    elements.quickLocationsCount.textContent = `${quickLocations.length}/3`;
+    const items = Array.from(elements.quickLocationList.querySelectorAll(".quick-location-item"));
+    const needsRender = items.length !== quickLocations.length ||
+      (quickLocations.length === 0 && !elements.quickLocationList.querySelector(".quick-location-empty")) ||
+      quickLocations.some((location, index) =>
+        items[index]?.querySelector(".quick-location-chip")?.dataset.quickLocationKey !== JSON.stringify(location)
+      );
+
+    if (needsRender) {
+      elements.quickLocationList.replaceChildren();
+      quickLocations.forEach((location, index) => {
+        const item = document.createElement("div");
+        item.className = "quick-location-item";
+
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "quick-location-chip";
+        chip.dataset.quickLocationIndex = String(index);
+        chip.dataset.quickLocationKey = JSON.stringify(location);
+
+        const name = document.createElement("span");
+        name.className = "quick-location-name-label";
+        name.textContent = `${location.icon} ${location.name}`;
+
+        const queue = document.createElement("span");
+        queue.className = "quick-location-queue";
+        queue.textContent = `${location.queue} · ${location.provider}`;
+
+        const indicator = document.createElement("span");
+        indicator.className = "quick-location-indicator";
+        indicator.setAttribute("aria-hidden", "true");
+        chip.append(name, queue, indicator);
+
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "quick-location-remove";
+        remove.dataset.removeQuickLocation = String(index);
+        remove.setAttribute("aria-label", `Видалити локацію ${location.name}`);
+        remove.textContent = "×";
+
+        item.append(chip, remove);
+        elements.quickLocationList.append(item);
+      });
+
+      if (quickLocations.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "quick-location-empty";
+        empty.textContent = "Збережіть чергу, щоб перемикатися до неї одним дотиком.";
+        elements.quickLocationList.append(empty);
+      }
+    }
+
+    const now = new Date();
+
+    quickLocations.forEach((location, index) => {
+      const schedule = schedules && scheduleFor(location.queue, location.provider);
+      const states = schedule ? minuteStatesFor(schedule) : null;
+      const state = states ? states[minuteOfDay(now)] : null;
+      const status = state === 1 ? "Світло є" : (state === 0 ? "Світла немає" : "Статус недоступний");
+      const chip = elements.quickLocationList.querySelector(`[data-quick-location-index="${index}"]`);
+      const indicator = chip.querySelector(".quick-location-indicator");
+      const indicatorClass = `quick-location-indicator${state === 1 ? " is-on" : (state === 0 ? " is-off" : "")}`;
+      const label = `${location.icon} ${location.name}, черга ${location.queue} ${location.provider}. ${status}`;
+      if (indicator.className !== indicatorClass) indicator.className = indicatorClass;
+      if (chip.getAttribute("aria-label") !== label) chip.setAttribute("aria-label", label);
+    });
+
+    elements.quickLocationAdd.disabled = quickLocations.length >= 3 || !schedules;
+    elements.quickLocationAdd.textContent = quickLocations.length >= 3
+      ? "Збережено 3 з 3 локацій"
+      : "+ Зберегти поточну";
+  }
+
+  function openQuickLocationDialog() {
+    if (!schedules || quickLocations.length >= 3) return;
+    elements.quickLocationCurrent.textContent = `${elements.operatorSelect.value} · Черга ${selectedQueue}`;
+    elements.quickLocationIcon.value = "🏠";
+    elements.quickLocationName.value = "Дім";
+    elements.quickLocationDialog.showModal();
+    elements.quickLocationName.focus();
+  }
+
+  function normalizeStreetSearch(value) {
+    return String(value || "")
+      .normalize("NFKC")
+      .toLocaleLowerCase("uk-UA")
+      .replace(streetTypePrefix, "")
+      .replace(streetTypeSuffix, "")
+      .replace(/[.,]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function normalizeHouseSearch(value) {
+    return String(value || "")
+      .normalize("NFKC")
+      .trim()
+      .toLocaleLowerCase("uk-UA")
+      .replace(/[abcehikmoptxy]/g, (letter) => houseLetterMap[letter])
+      .replace(/\s+/g, " ");
+  }
+
+  function validateAddressIndex(data) {
+    if (
+      !data ||
+      !Array.isArray(data.codes) ||
+      !data.addresses ||
+      typeof data.addresses !== "object" ||
+      Array.isArray(data.addresses)
+    ) return false;
+    if (!data.codes.every((code) =>
+      code &&
+      ["ДТЕК", "ЦЕК"].includes(code.p) &&
+      typeof code.q === "string" &&
+      /^\d{1,2}\.\d{1,2}$/.test(code.q)
+    )) return false;
+    return Object.values(data.addresses).every((houses) =>
+      houses &&
+      typeof houses === "object" &&
+      !Array.isArray(houses) &&
+      Object.values(houses).every((codeIndex) =>
+        Number.isInteger(codeIndex) &&
+        codeIndex >= 0 &&
+        codeIndex < data.codes.length
+      )
+    );
+  }
+
+  async function loadAddressIndex() {
+    if (addressIndex) return addressIndex;
+    if (addressIndexPromise) return addressIndexPromise;
+
+    addressIndexPromise = (async () => {
+      const response = await fetch("./addresses.json", { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!validateAddressIndex(data)) throw new Error("Невірний формат addresses.json");
+      addressIndex = data;
+      return addressIndex;
+    })();
+
+    try {
+      return await addressIndexPromise;
+    } catch (error) {
+      addressIndexPromise = null;
+      throw error;
+    }
+  }
+
+  function closeStreetSuggestions() {
+    elements.addressStreetSuggestions.hidden = true;
+    elements.addressStreetInput.setAttribute("aria-expanded", "false");
+  }
+
+  function findExactAddressStreet(value) {
+    const query = normalizeStreetSearch(value);
+    if (query.length < 2 || !addressIndex) return "";
+    const matches = Object.keys(addressIndex.addresses)
+      .filter((street) => normalizeStreetSearch(street) === query);
+    return matches.length === 1 ? matches[0] : "";
+  }
+
+  function populateAddressHouses(street) {
+    const houses = addressIndex?.addresses[street];
+    elements.addressHouseOptions.replaceChildren();
+    elements.addressHouseInput.value = "";
+    elements.addressHouseInput.disabled = !houses;
+    elements.addressHouseInput.placeholder = houses
+      ? "Введіть або оберіть номер"
+      : "Спочатку оберіть вулицю";
+    if (!houses) return;
+
+    Object.keys(houses)
+      .sort((left, right) => left.localeCompare(right, "uk-UA", { numeric: true }))
+      .forEach((house) => {
+        const option = document.createElement("option");
+        option.value = house;
+        elements.addressHouseOptions.append(option);
+      });
+  }
+
+  function setAddressStreet(street) {
+    selectedAddressStreet = street;
+    elements.addressStreetInput.value = street;
+    closeStreetSuggestions();
+    populateAddressHouses(street);
+    elements.addressSearchHint.textContent =
+      `${Object.keys(addressIndex.addresses[street]).length} будинків у довіднику.`;
+    currentAddressResult = null;
+    elements.addressResult.hidden = true;
+    elements.addressHouseInput.focus();
+  }
+
+  function renderStreetSuggestions() {
+    elements.addressStreetSuggestions.replaceChildren();
+    if (!addressIndex) {
+      closeStreetSuggestions();
+      return;
+    }
+
+    const query = normalizeStreetSearch(elements.addressStreetInput.value);
+    if (query.length < 2) {
+      closeStreetSuggestions();
+      return;
+    }
+
+    const matches = Object.keys(addressIndex.addresses)
+      .filter((street) => normalizeStreetSearch(street).includes(query))
+      .slice(0, 12);
+    if (matches.length === 0) {
+      closeStreetSuggestions();
+      elements.addressSearchHint.textContent = "Вулиць не знайдено.";
+      return;
+    }
+
+    matches.forEach((street) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.className = "address-street-option";
+      option.setAttribute("role", "option");
+      option.textContent = street;
+      option.addEventListener("pointerdown", (event) => event.preventDefault());
+      option.addEventListener("click", () => setAddressStreet(street));
+      elements.addressStreetSuggestions.append(option);
+    });
+    elements.addressStreetSuggestions.hidden = false;
+    elements.addressStreetInput.setAttribute("aria-expanded", "true");
+    elements.addressSearchHint.textContent = "Оберіть вулицю зі списку.";
+  }
+
+  function renderAddressResult() {
+    currentAddressResult = null;
+    elements.addressResult.hidden = true;
+    if (!addressIndex || !selectedAddressStreet) return;
+
+    const house = normalizeHouseSearch(elements.addressHouseInput.value);
+    if (!house) return;
+    const codeIndex = addressIndex.addresses[selectedAddressStreet]?.[house];
+    if (!Number.isInteger(codeIndex)) {
+      elements.addressSearchHint.textContent = "Будинок не знайдено на цій вулиці.";
+      return;
+    }
+
+    const address = addressIndex.codes[codeIndex];
+    currentAddressResult = { provider: address.p, queue: address.q };
+    elements.addressResultQueue.textContent = `Черга ${address.q} • ${address.p}`;
+    const schedule = schedules?.operators?.[address.p]?.[address.q];
+    const states = schedule ? minuteStatesFor(schedule) : null;
+    if (!states) {
+      elements.addressResultStatus.textContent = schedules
+        ? "Актуальний статус графіка недоступний."
+        : "Завантаження поточного графіка…";
+      elements.addressResultStatus.className = "address-result-status";
+    } else {
+      const hasLight = states[minuteOfDay(new Date())] === 1;
+      elements.addressResultStatus.textContent = hasLight
+        ? "🟢 Світло є"
+        : "🔴 Світла немає";
+      elements.addressResultStatus.className = `address-result-status${hasLight ? " is-on" : " is-off"}`;
+    }
+    elements.addressResult.hidden = false;
+    elements.addressSearchHint.textContent = "";
+  }
+
+  function resetAddressSearch() {
+    selectedAddressStreet = "";
+    currentAddressResult = null;
+    elements.addressStreetInput.value = "";
+    elements.addressHouseInput.value = "";
+    elements.addressHouseOptions.replaceChildren();
+    elements.addressHouseInput.disabled = true;
+    elements.addressHouseInput.placeholder = "Спочатку оберіть вулицю";
+    elements.addressResult.hidden = true;
+    elements.addressSearchHint.textContent = addressIndex
+      ? "Введіть щонайменше 2 символи назви вулиці."
+      : "Завантаження довідника адрес…";
+    closeStreetSuggestions();
+  }
+
+  async function openAddressSearch() {
+    resetAddressSearch();
+    elements.addressDialog.showModal();
+    try {
+      await loadAddressIndex();
+      elements.addressSearchHint.textContent = "Введіть щонайменше 2 символи назви вулиці.";
+      elements.addressStreetInput.focus();
+    } catch (error) {
+      console.error("Не вдалося завантажити довідник адрес:", error);
+      elements.addressSearchHint.textContent = "Не вдалося завантажити addresses.json. Спробуйте оновити сторінку.";
+    }
   }
 
   function scheduleHours(schedule) {
@@ -299,6 +673,75 @@
     return [hours ? `${hours} год.` : "", remainder ? `${remainder} хв.` : ""]
       .filter(Boolean)
       .join(" ") || "0 хв.";
+  }
+
+  function intervalsForDay(schedule) {
+    if (dayIntervalsCache.has(schedule)) return dayIntervalsCache.get(schedule);
+    const states = minuteStatesFor(schedule);
+    if (!states) return null;
+
+    const intervals = [];
+    let start = 0;
+    let state = states[0];
+    for (let minute = 1; minute <= states.length; minute += 1) {
+      if (minute < states.length && states[minute] === state) continue;
+      intervals.push({ start, end: minute, state });
+      start = minute;
+      state = states[minute];
+    }
+    dayIntervalsCache.set(schedule, intervals);
+    return intervals;
+  }
+
+  function formatBalanceDuration(minutes) {
+    const hours = Math.floor(minutes / 60);
+    const remainder = minutes % 60;
+    const parts = [];
+    if (hours > 0) parts.push(`${hours} год`);
+    if (remainder > 0 || hours === 0) parts.push(`${remainder} хв`);
+    return parts.join(" ");
+  }
+
+  function dailyBalanceText(schedule) {
+    const intervals = intervalsForDay(schedule);
+    if (!intervals) return "Суточний баланс недоступний.";
+    const totals = [0, 0];
+    intervals.forEach(({ start, end, state }) => {
+      totals[state] += end - start;
+    });
+    return `⚡ Зі світлом: ${formatBalanceDuration(totals[1])}  •  🌑 Без світла: ${formatBalanceDuration(totals[0])}`;
+  }
+
+  function buildScheduleShareText() {
+    const schedule = scheduleFor(selectedQueue);
+    const states = minuteStatesFor(schedule);
+    const intervals = intervalsForDay(schedule);
+    if (!states || !intervals) throw new Error("Графік для цієї черги недоступний.");
+
+    const now = new Date();
+    const dateText = new Intl.DateTimeFormat("uk-UA", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }).format(now);
+    const currentStatus = states[minuteOfDay(now)] === 1
+      ? "🟢 Світло є"
+      : "🔴 Світла немає";
+    const intervalLines = intervals.map(({ start, end, state }) =>
+      `${formatClockMinute(start)}–${formatClockMinute(end)} — ${state ? "🟢 Світло є" : "🔴 Світла немає"}`
+    );
+
+    return [
+      `📅 Графік відключень на ${dateText}`,
+      `${elements.operatorSelect.value} • Черга ${selectedQueue}`,
+      `Зараз: ${currentStatus}`,
+      "",
+      "Інтервали на сьогодні:",
+      ...intervalLines,
+      "",
+      "Живий таймер та пошук за адресою: https://t.me/SvitloDnipro18_bot",
+    ].join("\n");
   }
 
   function selectedAlertMinutes(type) {
@@ -454,8 +897,10 @@
   }
 
   function renderTimeline() {
-    const states = minuteStatesFor(scheduleFor(selectedQueue));
+    const schedule = scheduleFor(selectedQueue);
+    const states = minuteStatesFor(schedule);
     if (!states) return;
+    elements.timelineBalance.textContent = dailyBalanceText(schedule);
     const now = new Date();
     const currentHour = now.getHours();
     elements.timeline.replaceChildren();
@@ -548,7 +993,57 @@
     } finally {
       document.body.removeChild(textarea);
     }
-    if (!copied) throw new Error("Браузер не зміг скопіювати номер картки.");
+    if (!copied) throw new Error("Браузер не зміг скопіювати текст.");
+  }
+
+  async function shareSelectedSchedule() {
+    let text;
+    try {
+      text = buildScheduleShareText();
+    } catch (error) {
+      console.error("Не вдалося сформувати текст графіка:", error);
+      showToast("Не вдалося підготувати графік для пересилки.", 3500);
+      return;
+    }
+
+    let sharePromise = null;
+    if (typeof navigator.share === "function") {
+      try {
+        sharePromise = navigator.share({
+          title: "Графік світла Дніпро",
+          text,
+        });
+      } catch (error) {
+        console.error("Не вдалося відкрити меню поділитися:", error);
+      }
+    }
+
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch (error) {
+          console.warn("Clipboard API не скопіював графік, використовується запасний спосіб:", error);
+          copyTextWithTextarea(text);
+        }
+      } else {
+        copyTextWithTextarea(text);
+      }
+      showToast("Графік скопійовано для пересилки в чат!", 3200);
+    } catch (error) {
+      console.error("Не вдалося скопіювати графік:", error);
+      showToast("Не вдалося скопіювати графік. Спробуйте ще раз.", 3500);
+    }
+
+    if (sharePromise) {
+      try {
+        await sharePromise;
+      } catch (error) {
+        if (error.name !== "AbortError") {
+          console.error("Меню поділитися завершилося з помилкою:", error);
+        }
+      }
+    }
   }
 
   async function copyDonationCardNumber() {
@@ -627,6 +1122,7 @@
     elements.queueLabel.textContent = selectedQueue;
     elements.powerStatus.textContent = hasLight ? "СВІТЛО Є" : "СВІТЛА НЕМАЄ";
     elements.powerStatus.classList.toggle("is-off", !hasLight);
+    renderQuickLocations();
 
     if (!transition) {
       elements.countdown.textContent = "--:--:--";
@@ -692,13 +1188,11 @@
   }
 
   function renderDetailedIntervals() {
-    const states = minuteStatesFor(scheduleFor(selectedQueue));
+    const intervals = intervalsForDay(scheduleFor(selectedQueue));
+    if (!intervals) return;
     elements.detailsQueue.textContent = selectedQueue;
     elements.detailsIntervals.replaceChildren();
-    let start = 0;
-    let state = states[0];
-    for (let minute = 1; minute <= states.length; minute += 1) {
-      if (minute < states.length && states[minute] === state) continue;
+    intervals.forEach(({ start, end, state }) => {
       const interval = document.createElement("div");
       interval.className = `details-interval${state ? "" : " is-off"}`;
 
@@ -708,17 +1202,15 @@
 
       const time = document.createElement("span");
       time.className = "details-interval-time";
-      time.textContent = `${formatClockMinute(start)}–${formatClockMinute(minute)}`;
+      time.textContent = `${formatClockMinute(start)}–${formatClockMinute(end)}`;
 
       const duration = document.createElement("span");
       duration.className = "details-interval-duration";
-      duration.textContent = formatDuration(minute - start);
+      duration.textContent = formatDuration(end - start);
 
       interval.append(label, time, duration);
       elements.detailsIntervals.append(interval);
-      start = minute;
-      state = states[minute];
-    }
+    });
   }
 
   function renderOverlap() {
@@ -781,6 +1273,7 @@
       elements.countdown.hidden = false;
       elements.nextSwitch.hidden = false;
       renderSchedule();
+      renderAddressResult();
       checkScheduledNotifications();
     } catch (error) {
       console.error("Не вдалося завантажити графік:", error);
@@ -845,6 +1338,7 @@
     renderDetailedIntervals();
     elements.detailsDialog.showModal();
   });
+  elements.shareScheduleButton.addEventListener("click", shareSelectedSchedule);
   elements.closeDetails.addEventListener("click", () => elements.detailsDialog.close());
   elements.detailsDialog.addEventListener("click", (event) => {
     if (event.target === elements.detailsDialog) elements.detailsDialog.close();
@@ -928,6 +1422,106 @@
   });
   elements.testSignal.addEventListener("click", testNotification);
   elements.copyDonationCard.addEventListener("click", copyDonationCardNumber);
+  elements.quickLocationAdd.addEventListener("click", openQuickLocationDialog);
+  elements.closeQuickLocationDialog.addEventListener("click", () => elements.quickLocationDialog.close());
+  elements.quickLocationDialog.addEventListener("click", (event) => {
+    if (event.target === elements.quickLocationDialog) elements.quickLocationDialog.close();
+  });
+  elements.quickLocationDialog.querySelector(".quick-location-presets").addEventListener("click", (event) => {
+    const preset = event.target.closest("[data-quick-location-name]");
+    if (!preset) return;
+    elements.quickLocationIcon.value = preset.dataset.quickLocationIcon;
+    elements.quickLocationName.value = preset.dataset.quickLocationName;
+    elements.quickLocationName.setCustomValidity("");
+    elements.quickLocationName.focus();
+  });
+  elements.quickLocationName.addEventListener("input", () => {
+    if (elements.quickLocationName.value.trim()) elements.quickLocationName.setCustomValidity("");
+  });
+  elements.quickLocationForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = elements.quickLocationName.value.trim();
+    elements.quickLocationName.setCustomValidity(name ? "" : "Вкажіть назву локації.");
+    if (!elements.quickLocationForm.reportValidity() || quickLocations.length >= 3 || !schedules) return;
+
+    quickLocations.push({
+      icon: elements.quickLocationIcon.value,
+      name,
+      provider: elements.operatorSelect.value,
+      queue: selectedQueue,
+    });
+    if (!persistQuickLocations()) {
+      quickLocations.pop();
+      return;
+    }
+    renderQuickLocations();
+    elements.quickLocationDialog.close();
+    showToast("Локацію збережено");
+  });
+  elements.quickLocationList.addEventListener("click", (event) => {
+    const removeButton = event.target.closest("[data-remove-quick-location]");
+    if (removeButton) {
+      const index = Number(removeButton.dataset.removeQuickLocation);
+      if (!Number.isInteger(index) || !quickLocations[index]) return;
+      const [removed] = quickLocations.splice(index, 1);
+      if (!persistQuickLocations()) {
+        quickLocations.splice(index, 0, removed);
+        return;
+      }
+      renderQuickLocations();
+      return;
+    }
+
+    const chip = event.target.closest("[data-quick-location-index]");
+    if (!chip) return;
+    const location = quickLocations[Number(chip.dataset.quickLocationIndex)];
+    if (!location || !schedules) return;
+    elements.operatorSelect.value = location.provider;
+    elements.operatorBadge.textContent = location.provider;
+    selectedQueue = location.queue;
+    saveSelectedQueue(location.queue, location.provider);
+    renderSchedule();
+  });
+  elements.addressSearchTrigger.addEventListener("click", openAddressSearch);
+  elements.closeAddressDialog.addEventListener("click", () => elements.addressDialog.close());
+  elements.addressDialog.addEventListener("click", (event) => {
+    if (event.target === elements.addressDialog) elements.addressDialog.close();
+  });
+  elements.addressStreetInput.addEventListener("input", () => {
+    const exactStreet = findExactAddressStreet(elements.addressStreetInput.value);
+    if (exactStreet !== selectedAddressStreet) {
+      selectedAddressStreet = exactStreet;
+      populateAddressHouses(exactStreet);
+    }
+    renderStreetSuggestions();
+    renderAddressResult();
+  });
+  elements.addressStreetInput.addEventListener("keydown", (event) => {
+    const firstSuggestion = elements.addressStreetSuggestions.querySelector(".address-street-option");
+    if (event.key === "ArrowDown" && firstSuggestion) {
+      event.preventDefault();
+      firstSuggestion.focus();
+    } else if (event.key === "Enter" && firstSuggestion) {
+      event.preventDefault();
+      firstSuggestion.click();
+    }
+  });
+  elements.addressHouseInput.addEventListener("input", renderAddressResult);
+  elements.addressSelectQueue.addEventListener("click", () => {
+    if (!currentAddressResult) return;
+    const { provider, queue } = currentAddressResult;
+    if (!queueIdsForOperator(provider).includes(queue)) {
+      console.error("Знайдено невідому чергу в addresses.json:", provider, queue);
+      elements.addressSearchHint.textContent = "Для адреси знайдено некоректну чергу.";
+      return;
+    }
+    elements.operatorSelect.value = provider;
+    elements.operatorBadge.textContent = provider;
+    selectedQueue = queue;
+    saveSelectedQueue(queue, provider);
+    renderSchedule();
+    elements.addressDialog.close();
+  });
   elements.complaintToggle.addEventListener("click", () => {
     const expanded = elements.complaintToggle.getAttribute("aria-expanded") !== "true";
     elements.complaintToggle.setAttribute("aria-expanded", String(expanded));
@@ -951,6 +1545,7 @@
     elements.operatorBadge.textContent = elements.operatorSelect.value;
     selectedQueue = readStoredQueue(elements.operatorSelect.value);
     renderQueueButtons();
+    renderQuickLocations();
     renderSchedule();
   });
   elements.emergencyToggle.addEventListener("change", () => {
@@ -993,6 +1588,7 @@
       renderStatus();
       renderTimeline();
     }
+    if (elements.addressDialog.open && currentAddressResult) renderAddressResult();
   }, 1000);
 
   if ("serviceWorker" in navigator) {
