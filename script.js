@@ -9,6 +9,13 @@
       return `${group}.${phase}`;
     }),
   };
+  const applianceTasks = [
+    { id: "laundry", label: "🧺 Прання", duration: 90 },
+    { id: "station", label: "🔋 Зарядка станції", duration: 75 },
+    { id: "boiler", label: "🚿 Бойлер / Душ", duration: 45 },
+    { id: "cooking", label: "🍲 Готування", duration: 60 },
+    { id: "laptop", label: "💻 Ноут / Павер", duration: 50 },
+  ];
   const streetTypePrefix = /^(?:(?:вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|провулок|пров\.?|переулок|пер\.?|бульвар|бульв\.?|площа|пл\.?|набережна|наб\.?|узвіз|спуск|шосе|тупик|туп\.?|проїзд)\s*)/iu;
   const streetTypeSuffix = /\s+(?:вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|провулок|пров\.?|переулок|пер\.?|бульвар|бульв\.?|площа|пл\.?|набережна|наб\.?|узвіз|спуск|шосе|тупик|туп\.?|проїзд)$/iu;
   const houseLetterMap = {
@@ -44,9 +51,18 @@
     countdownLabel: document.getElementById("countdown-label"),
     countdown: document.getElementById("countdown"),
     nextSwitch: document.getElementById("next-switch"),
+    taskPlanner: document.querySelector(".task-planner"),
+    taskPlannerWindow: document.getElementById("task-planner-window"),
+    taskPlannerList: document.getElementById("task-planner-list"),
+    taskPlannerHint: document.getElementById("task-planner-hint"),
     timeline: document.getElementById("timeline"),
     timelineBalance: document.getElementById("timeline-balance"),
     timelineDate: document.getElementById("timeline-date"),
+    todayScheduleButton: document.getElementById("today-schedule-button"),
+    tomorrowScheduleButton: document.getElementById("tomorrow-schedule-button"),
+    tomorrowAvailabilityDot: document.getElementById("tomorrow-availability-dot"),
+    timelineUnpublished: document.getElementById("timeline-unpublished"),
+    timelineDemoNote: document.getElementById("timeline-demo-note"),
     brandHome: document.getElementById("brand-home"),
     detailsButton: document.getElementById("details-button"),
     shareScheduleButton: document.getElementById("share-schedule-button"),
@@ -127,6 +143,8 @@
   let donationCopyResetTimeout = 0;
   let selectedQueue = readStoredQueue(elements.operatorSelect.value);
   let quickLocations = readQuickLocations();
+  let selectedScheduleDay = "today";
+  let selectedTaskId = "";
   let manualEmergency = false;
   elements.emergencyToggle.checked = false;
 
@@ -278,8 +296,32 @@
     return [hours, minutes, seconds].map((value) => String(value).padStart(2, "0")).join(":");
   }
 
-  function scheduleFor(queue, provider = elements.operatorSelect.value) {
-    return schedules.operators[provider][queue];
+  function scheduleDate(day = selectedScheduleDay) {
+    const date = new Date();
+    if (day === "tomorrow") date.setDate(date.getDate() + 1);
+    return date;
+  }
+
+  function scheduleDateKey(day = "tomorrow") {
+    const date = scheduleDate(day);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  }
+
+  function scheduleFor(queue, provider = elements.operatorSelect.value, day = "today") {
+    const todaySchedule = schedules?.operators?.[provider]?.[queue];
+    if (day !== "tomorrow" || !schedules) return todaySchedule;
+
+    const dateKey = scheduleDateKey("tomorrow");
+    const dateSchedule = (container) => {
+      const operatorSchedules = container?.operators?.[provider] || container?.[provider];
+      return operatorSchedules?.[queue];
+    };
+
+    return todaySchedule?.tomorrow ||
+      todaySchedule?.dates?.[dateKey] ||
+      dateSchedule(schedules.tomorrow) ||
+      dateSchedule(schedules.by_date?.[dateKey]) ||
+      dateSchedule(schedules.dates?.[dateKey]);
   }
 
   function renderQuickLocations() {
@@ -354,6 +396,85 @@
     elements.quickLocationAdd.textContent = quickLocations.length >= 3
       ? "Збережено 3 з 3 локацій"
       : "+ Зберегти поточну";
+  }
+
+  function renderTaskPlanner() {
+    const schedule = scheduleFor(selectedQueue, elements.operatorSelect.value, "today");
+    const states = schedule && typeof schedule === "object" ? minuteStatesFor(schedule) : null;
+    if (!states) {
+      elements.taskPlanner.hidden = true;
+      return;
+    }
+
+    elements.taskPlanner.hidden = false;
+    if (elements.taskPlannerList.childElementCount !== applianceTasks.length) {
+      elements.taskPlannerList.replaceChildren();
+      applianceTasks.forEach((task) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "appliance-task";
+        button.dataset.applianceTask = task.id;
+
+        const label = document.createElement("span");
+        label.className = "appliance-task-label";
+        label.textContent = task.label;
+
+        const duration = document.createElement("span");
+        duration.className = "appliance-task-duration";
+        duration.textContent = `${task.duration} хв`;
+
+        button.append(label, duration);
+        elements.taskPlannerList.append(button);
+      });
+    }
+
+    const now = new Date();
+    const currentState = states[minuteOfDay(now)];
+    const transition = findNextTransition(now, schedule);
+    const nextExpectedState = currentState === 1 ? 0 : 1;
+    const nextTransition = transition?.nextState === nextExpectedState ? transition : null;
+    const transitionTime = nextTransition ? formatTime(nextTransition.transitionAt) : "";
+
+    if (currentState === 1) {
+      elements.taskPlannerWindow.textContent = nextTransition
+        ? `Вимкнення о ${transitionTime}`
+        : "Час вимкнення невідомий";
+    } else {
+      elements.taskPlannerWindow.textContent = nextTransition
+        ? `Увімкнення о ${transitionTime}`
+        : "Час увімкнення невідомий";
+    }
+
+    applianceTasks.forEach((task) => {
+      const button = elements.taskPlannerList.querySelector(`[data-appliance-task="${task.id}"]`);
+      let className = "appliance-task is-neutral";
+      let hint = "Не вдалося визначити час наступного перемикання.";
+
+      if (currentState === 1 && nextTransition) {
+        const finishesBeforeOutage =
+          now.getTime() + task.duration * 60_000 <= nextTransition.transitionAt.getTime();
+        className = `appliance-task ${finishesBeforeOutage ? "is-ready" : "is-too-late"}`;
+        hint = finishesBeforeOutage
+          ? `Встигнете до ${transitionTime}`
+          : `Не встигнете, вимкнуть о ${transitionTime}`;
+      } else if (currentState === 0 && nextTransition) {
+        hint = `Світла зараз немає. Можна запустити після ${transitionTime}`;
+      }
+
+      const accessibleLabel = `${task.label}, ${task.duration} хв. ${hint}`;
+      if (button.className !== className) button.className = className;
+      if (button.dataset.hint !== hint) {
+        button.dataset.hint = hint;
+        button.title = hint;
+      }
+      if (button.getAttribute("aria-label") !== accessibleLabel) {
+        button.setAttribute("aria-label", accessibleLabel);
+      }
+      if (selectedTaskId === task.id) {
+        elements.taskPlannerHint.textContent = hint;
+        elements.taskPlannerHint.hidden = false;
+      }
+    });
   }
 
   function openQuickLocationDialog() {
@@ -637,6 +758,7 @@
   }
 
   function minuteStatesFor(schedule) {
+    if (!schedule || typeof schedule !== "object") return null;
     if (minuteScheduleCache.has(schedule)) return minuteScheduleCache.get(schedule);
     const hours = scheduleHours(schedule);
     if (!Array.isArray(hours) || hours.length !== 24) return null;
@@ -713,31 +835,35 @@
   }
 
   function buildScheduleShareText() {
-    const schedule = scheduleFor(selectedQueue);
-    const states = minuteStatesFor(schedule);
+    const schedule = scheduleFor(selectedQueue, elements.operatorSelect.value, selectedScheduleDay);
+    const states = schedule && typeof schedule === "object" ? minuteStatesFor(schedule) : null;
     const intervals = intervalsForDay(schedule);
     if (!states || !intervals) throw new Error("Графік для цієї черги недоступний.");
 
     const now = new Date();
+    const selectedDate = scheduleDate();
     const dateText = new Intl.DateTimeFormat("uk-UA", {
       weekday: "long",
       day: "numeric",
       month: "long",
       year: "numeric",
-    }).format(now);
-    const currentStatus = states[minuteOfDay(now)] === 1
+    }).format(selectedDate);
+    const scheduleStatus = states[minuteOfDay(now)] === 1
       ? "🟢 Світло є"
       : "🔴 Світла немає";
     const intervalLines = intervals.map(({ start, end, state }) =>
       `${formatClockMinute(start)}–${formatClockMinute(end)} — ${state ? "🟢 Світло є" : "🔴 Світла немає"}`
     );
+    const statusLine = selectedScheduleDay === "today"
+      ? `Зараз: ${scheduleStatus}`
+      : `За графіком о ${formatTime(now)}: ${scheduleStatus}`;
 
     return [
       `📅 Графік відключень на ${dateText}`,
       `${elements.operatorSelect.value} • Черга ${selectedQueue}`,
-      `Зараз: ${currentStatus}`,
+      statusLine,
       "",
-      "Інтервали на сьогодні:",
+      `Інтервали на ${selectedScheduleDay === "today" ? "сьогодні" : "завтра"}:`,
       ...intervalLines,
       "",
       "Живий таймер та пошук за адресою: https://t.me/SvitloDnipro18_bot",
@@ -897,12 +1023,34 @@
   }
 
   function renderTimeline() {
-    const schedule = scheduleFor(selectedQueue);
-    const states = minuteStatesFor(schedule);
-    if (!states) return;
+    const provider = elements.operatorSelect.value;
+    const tomorrowSchedule = scheduleFor(selectedQueue, provider, "tomorrow");
+    const tomorrowStates = tomorrowSchedule && typeof tomorrowSchedule === "object"
+      ? minuteStatesFor(tomorrowSchedule)
+      : null;
+    elements.tomorrowAvailabilityDot.hidden = !tomorrowStates;
+    elements.todayScheduleButton.setAttribute("aria-pressed", String(selectedScheduleDay === "today"));
+    elements.tomorrowScheduleButton.setAttribute("aria-pressed", String(selectedScheduleDay === "tomorrow"));
+    renderDate();
+
+    const schedule = scheduleFor(selectedQueue, provider, selectedScheduleDay);
+    const states = schedule && typeof schedule === "object" ? minuteStatesFor(schedule) : null;
+    const hasSchedule = Boolean(states);
+    elements.timeline.hidden = !hasSchedule;
+    elements.timelineBalance.hidden = !hasSchedule;
+    elements.timelineUnpublished.hidden = hasSchedule || selectedScheduleDay !== "tomorrow";
+    elements.timelineDemoNote.hidden = !hasSchedule;
+    elements.detailsButton.disabled = !hasSchedule;
+    elements.shareScheduleButton.disabled = !hasSchedule;
+    if (!states) {
+      elements.timeline.replaceChildren();
+      elements.timelineBalance.textContent = "";
+      return;
+    }
+
     elements.timelineBalance.textContent = dailyBalanceText(schedule);
     const now = new Date();
-    const currentHour = now.getHours();
+    const currentHour = selectedScheduleDay === "today" ? now.getHours() : -1;
     elements.timeline.replaceChildren();
 
     for (let hour = 0; hour < 24; hour += 1) {
@@ -937,11 +1085,13 @@
       elements.timeline.append(cell);
     }
 
-    const marker = document.createElement("span");
-    marker.className = "timeline-now-marker";
-    marker.style.setProperty("--now-position", `${(minuteOfDay(now) + now.getSeconds() / 60) / 1440 * 100}%`);
-    marker.setAttribute("aria-hidden", "true");
-    elements.timeline.append(marker);
+    if (selectedScheduleDay === "today") {
+      const marker = document.createElement("span");
+      marker.className = "timeline-now-marker";
+      marker.style.setProperty("--now-position", `${(minuteOfDay(now) + now.getSeconds() / 60) / 1440 * 100}%`);
+      marker.setAttribute("aria-hidden", "true");
+      elements.timeline.append(marker);
+    }
   }
 
   function findNextTransition(now, schedule) {
@@ -1123,6 +1273,7 @@
     elements.powerStatus.textContent = hasLight ? "СВІТЛО Є" : "СВІТЛА НЕМАЄ";
     elements.powerStatus.classList.toggle("is-off", !hasLight);
     renderQuickLocations();
+    renderTaskPlanner();
 
     if (!transition) {
       elements.countdown.textContent = "--:--:--";
@@ -1137,11 +1288,12 @@
   }
 
   function renderDate() {
+    const date = scheduleDate();
     const dateText = new Intl.DateTimeFormat("uk-UA", {
       weekday: "short",
       day: "numeric",
       month: "long",
-    }).format(new Date());
+    }).format(date);
     elements.timelineDate.textContent = dateText;
     elements.detailsDate.textContent = dateText;
   }
@@ -1188,7 +1340,8 @@
   }
 
   function renderDetailedIntervals() {
-    const intervals = intervalsForDay(scheduleFor(selectedQueue));
+    const schedule = scheduleFor(selectedQueue, elements.operatorSelect.value, selectedScheduleDay);
+    const intervals = intervalsForDay(schedule);
     if (!intervals) return;
     elements.detailsQueue.textContent = selectedQueue;
     elements.detailsIntervals.replaceChildren();
@@ -1337,6 +1490,21 @@
   elements.detailsButton.addEventListener("click", () => {
     renderDetailedIntervals();
     elements.detailsDialog.showModal();
+  });
+  elements.todayScheduleButton.addEventListener("click", () => {
+    selectedScheduleDay = "today";
+    renderTimeline();
+  });
+  elements.tomorrowScheduleButton.addEventListener("click", () => {
+    selectedScheduleDay = "tomorrow";
+    renderTimeline();
+  });
+  elements.taskPlannerList.addEventListener("click", (event) => {
+    const task = event.target.closest("[data-appliance-task]");
+    if (!task) return;
+    selectedTaskId = task.dataset.applianceTask;
+    elements.taskPlannerHint.textContent = task.dataset.hint;
+    elements.taskPlannerHint.hidden = false;
   });
   elements.shareScheduleButton.addEventListener("click", shareSelectedSchedule);
   elements.closeDetails.addEventListener("click", () => elements.detailsDialog.close());

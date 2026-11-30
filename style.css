@@ -555,6 +555,102 @@ h1 span {
   font-size: 10px;
 }
 
+.task-planner {
+  margin-top: 11px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.task-planner-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.task-planner-heading h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.task-planner-heading span {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.task-planner-list {
+  display: grid;
+  grid-auto-columns: minmax(92px, 1fr);
+  grid-auto-flow: column;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 3px;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
+.appliance-task {
+  display: flex;
+  min-width: 0;
+  min-height: 53px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--card-raised);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, opacity 150ms ease;
+}
+
+.appliance-task-label {
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.appliance-task-duration {
+  color: var(--muted);
+  font-family: "DM Mono", monospace;
+  font-size: 9px;
+}
+
+.appliance-task.is-ready {
+  border-color: rgba(34, 197, 94, 0.62);
+  background: rgba(34, 197, 94, 0.13);
+}
+
+.appliance-task.is-too-late {
+  border-color: rgba(239, 68, 68, 0.42);
+  background: rgba(239, 68, 68, 0.08);
+  opacity: 0.68;
+}
+
+.appliance-task.is-neutral {
+  border-color: var(--border);
+  background: var(--card-raised);
+}
+
+.appliance-task:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
+
+.task-planner-hint {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.4;
+  text-align: left;
+}
+
 .operational-alert {
   margin-top: 11px;
   padding: 9px 10px;
@@ -699,7 +795,16 @@ h1 span {
 
 .timeline-heading {
   align-items: flex-start;
+  gap: 7px;
   margin-bottom: 13px;
+}
+
+.timeline-heading-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
 }
 
 .timeline-heading h2 {
@@ -710,6 +815,59 @@ h1 span {
   margin: 0;
   color: var(--muted);
   font-size: 9px;
+}
+
+.timeline-day-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--card-raised);
+}
+
+.timeline-day-switch button {
+  min-height: 25px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.timeline-day-switch button[aria-pressed="true"] {
+  background: rgba(168, 85, 247, 0.18);
+  color: #e9d5ff;
+}
+
+.timeline-day-switch button:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 1px;
+}
+
+.tomorrow-availability-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 3px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 7px rgba(34, 197, 94, 0.7);
+  vertical-align: 1px;
+}
+
+.timeline-unpublished {
+  margin: 0;
+  padding: 20px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
 }
 
 .legend {
@@ -857,6 +1015,12 @@ h1 span {
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.details-button:disabled,
+.share-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .details-button:hover,
@@ -1858,6 +2022,25 @@ h1 span {
   border-color: rgba(124, 58, 237, 0.35);
   background: radial-gradient(ellipse at 50% 0, rgba(124, 58, 237, 0.08), transparent 68%), #ffffff;
   box-shadow: 0 5px 20px rgba(39, 39, 42, 0.08);
+}
+
+:root[data-theme="light"] .task-planner {
+  border-top-color: rgba(24, 24, 27, 0.12);
+}
+
+:root[data-theme="light"] .appliance-task.is-ready {
+  border-color: rgba(22, 128, 60, 0.45);
+  background: rgba(22, 128, 60, 0.09);
+}
+
+:root[data-theme="light"] .appliance-task.is-too-late {
+  border-color: rgba(220, 38, 38, 0.35);
+  background: rgba(220, 38, 38, 0.06);
+}
+
+:root[data-theme="light"] .timeline-day-switch button[aria-pressed="true"] {
+  background: #ede9fe;
+  color: #5b21b6;
 }
 
 :root[data-theme="light"] .status-label,

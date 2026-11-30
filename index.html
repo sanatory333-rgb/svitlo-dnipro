@@ -85,6 +85,14 @@
           <p class="countdown-label" id="countdown-label">До наступного перемикання</p>
           <p class="countdown" id="countdown" aria-label="Час до наступного перемикання">--:--:--</p>
           <p class="next-switch" id="next-switch">До відключення за графіком о --:--</p>
+          <section class="task-planner" aria-labelledby="task-planner-title">
+            <div class="task-planner-heading">
+              <h2 id="task-planner-title">Встигну чи ні?</h2>
+              <span id="task-planner-window"></span>
+            </div>
+            <div class="task-planner-list" id="task-planner-list" aria-label="Побутові задачі"></div>
+            <p class="task-planner-hint" id="task-planner-hint" role="status" aria-live="polite" hidden></p>
+          </section>
         </div>
         <div class="operational-alert" id="operational-alert" role="status" hidden></div>
         <div class="emergency-banner" id="emergency-banner" hidden>
@@ -124,9 +132,18 @@
 
       <section class="timeline-card" id="timeline-card" aria-labelledby="timeline-title">
         <div class="section-heading timeline-heading">
-          <div>
-            <h2 id="timeline-title">Графік на добу</h2>
-            <p class="timeline-date" id="timeline-date"></p>
+          <div class="timeline-heading-main">
+            <div>
+              <h2 id="timeline-title">Графік на добу</h2>
+              <p class="timeline-date" id="timeline-date"></p>
+            </div>
+            <div class="timeline-day-switch" role="group" aria-label="День графіка">
+              <button id="today-schedule-button" type="button" aria-pressed="true">Сьогодні</button>
+              <button id="tomorrow-schedule-button" type="button" aria-pressed="false">
+                Завтра
+                <span class="tomorrow-availability-dot" id="tomorrow-availability-dot" aria-label="Графік опубліковано" hidden></span>
+              </button>
+            </div>
           </div>
           <div class="legend" aria-label="Позначення">
             <span><i class="legend-dot has-light"></i>Є світло</span>
@@ -134,9 +151,12 @@
           </div>
         </div>
         <div class="timeline" id="timeline" aria-label="Погодинний графік"></div>
+        <p class="timeline-unpublished" id="timeline-unpublished" role="status" hidden>
+          Графік на завтра ще не опубліковано провайдером
+        </p>
         <p class="timeline-balance" id="timeline-balance" aria-live="polite"></p>
         <div class="timeline-footer">
-          <p class="demo-note">Демонстраційний графік · місцевий час</p>
+          <p class="demo-note" id="timeline-demo-note">Демонстраційний графік · місцевий час</p>
           <div class="timeline-actions">
             <button class="details-button" id="details-button" type="button" aria-haspopup="dialog" aria-controls="details-dialog">
               Докладніше
