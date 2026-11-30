@@ -21,7 +21,6 @@
     timeline: document.getElementById("timeline"),
     timelineDate: document.getElementById("timeline-date"),
     brandHome: document.getElementById("brand-home"),
-    refreshSchedule: document.getElementById("refresh-schedule"),
     detailsButton: document.getElementById("details-button"),
     detailsDialog: document.getElementById("details-dialog"),
     closeDetails: document.getElementById("close-details"),
@@ -30,6 +29,9 @@
     detailsIntervals: document.getElementById("details-intervals"),
     emergencyToggle: document.getElementById("emergency-toggle"),
     emergencyBanner: document.getElementById("emergency-banner"),
+    operationalAlert: document.getElementById("operational-alert"),
+    complaintToggle: document.getElementById("complaint-toggle"),
+    complaintProviders: document.getElementById("complaint-providers"),
     normalStatus: document.getElementById("normal-status"),
     timelineCard: document.getElementById("timeline-card"),
     scheduleError: document.getElementById("schedule-error"),
@@ -42,10 +44,8 @@
     overlapCaption: document.getElementById("overlap-caption"),
     overlapHours: document.getElementById("overlap-hours"),
     chartsView: document.getElementById("charts-view"),
-    mapView: document.getElementById("map-view"),
     settingsView: document.getElementById("settings-view"),
     chartsTab: document.getElementById("charts-tab"),
-    mapTab: document.getElementById("map-tab"),
     settingsTab: document.getElementById("settings-tab"),
     themeOptions: document.getElementById("theme-options"),
     notificationsToggle: document.getElementById("notifications-toggle"),
@@ -55,25 +55,12 @@
     onCustomMinutes: document.getElementById("on-custom-minutes"),
     offCustomMinutes: document.getElementById("off-custom-minutes"),
     vibrationToggle: document.getElementById("vibration-toggle"),
-    notificationVolume: document.getElementById("notification-volume"),
-    volumeValue: document.getElementById("volume-value"),
+    systemSoundToggle: document.getElementById("system-sound-toggle"),
     testSignal: document.getElementById("test-signal"),
     supportLink: document.getElementById("support-link"),
     copyDonationCard: document.getElementById("copy-donation-card"),
     donationCardLabel: document.getElementById("donation-card-label"),
     appToast: document.getElementById("app-toast"),
-    mapFeedback: document.getElementById("map-feedback"),
-    mapAddressSearch: document.getElementById("map-address-search"),
-    mapSearchResults: document.getElementById("map-search-results"),
-    mapGeolocate: document.getElementById("map-geolocate"),
-    buildingSheet: document.getElementById("building-sheet"),
-    buildingAddress: document.getElementById("building-address"),
-    buildingQueue: document.getElementById("building-queue"),
-    buildingStatusDot: document.getElementById("building-status-dot"),
-    buildingStatus: document.getElementById("building-status"),
-    buildingCountdown: document.getElementById("building-countdown"),
-    buildingTimeline: document.getElementById("building-timeline"),
-    mapSheetClose: document.getElementById("map-sheet-close"),
   };
 
   let schedules = null;
@@ -86,22 +73,13 @@
     onCustomMinutes: 15,
     offCustomMinutes: 15,
     vibration: true,
-    volume: 60,
+    systemSound: true,
   };
   let alertSettings = readAlertSettings();
   let selectedTheme = readStoredTheme();
-  let audioContext = null;
   let lastNotificationKey = readLastNotificationKey();
-  let map = null;
-  let mapBuildings = null;
-  let mapSearchIndex = [];
-  let selectedMapBuilding = null;
-  let geolocationMarker = null;
-  let mapFeedbackTimeout = 0;
   let toastTimeout = 0;
   let donationCopyResetTimeout = 0;
-  let lastMapColorSlot = "";
-  let buildingsLoading = false;
   let selectedQueue = readStoredQueue(elements.operatorSelect.value);
   let manualEmergency = false;
   elements.emergencyToggle.checked = false;
@@ -153,9 +131,9 @@
         onCustomMinutes: validMinutes(stored.onCustomMinutes) ? stored.onCustomMinutes : defaultAlertSettings.onCustomMinutes,
         offCustomMinutes: validMinutes(stored.offCustomMinutes) ? stored.offCustomMinutes : defaultAlertSettings.offCustomMinutes,
         vibration: stored.vibration !== false,
-        volume: Number.isInteger(stored.volume) && stored.volume >= 0 && stored.volume <= 100
-          ? stored.volume
-          : defaultAlertSettings.volume,
+        systemSound: typeof stored.systemSound === "boolean"
+          ? stored.systemSound
+          : stored.volume !== 0,
       };
     } catch (error) {
       console.warn("Не вдалося прочитати налаштування оповіщень:", error);
@@ -334,9 +312,7 @@
   function updateAlertSettingsUI() {
     elements.notificationsToggle.checked = alertSettings.enabled;
     elements.vibrationToggle.checked = alertSettings.vibration;
-    elements.notificationVolume.value = String(alertSettings.volume);
-    elements.volumeValue.value = `${alertSettings.volume}%`;
-    elements.volumeValue.textContent = `${alertSettings.volume}%`;
+    elements.systemSoundToggle.checked = alertSettings.systemSound;
     elements.onCustomMinutes.value = String(alertSettings.onCustomMinutes);
     elements.offCustomMinutes.value = String(alertSettings.offCustomMinutes);
     elements.onCustomWrap.hidden = alertSettings.onChoice !== "custom";
@@ -367,38 +343,34 @@
     updateAlertSettingsUI();
   }
 
-  async function initializeAudioContext() {
-    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextConstructor) return false;
-    if (!audioContext) audioContext = new AudioContextConstructor();
-    if (audioContext.state === "suspended") await audioContext.resume();
-    return true;
-  }
-
-  function playNotificationSound() {
-    if (!audioContext || alertSettings.volume === 0) return;
-    const startAt = audioContext.currentTime;
-    const amplitude = alertSettings.volume / 100 * 0.14;
-    [660, 880].forEach((frequency, index) => {
-      const start = startAt + index * 0.2;
-      const oscillator = audioContext.createOscillator();
-      const gain = audioContext.createGain();
-      oscillator.type = "sine";
-      oscillator.frequency.setValueAtTime(frequency, start);
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.linearRampToValueAtTime(amplitude, start + 0.025);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.17);
-      oscillator.connect(gain);
-      gain.connect(audioContext.destination);
-      oscillator.start(start);
-      oscillator.stop(start + 0.18);
-    });
-  }
-
   function playVibration() {
     if (!alertSettings.vibration) return;
     navigator.vibrate?.([140, 70, 180]);
     window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.("warning");
+  }
+
+  async function showSystemNotification(title, options) {
+    const notificationOptions = {
+      ...options,
+      silent: !alertSettings.systemSound,
+    };
+    let registration = null;
+    if ("serviceWorker" in navigator) {
+      try {
+        registration = await navigator.serviceWorker.getRegistration();
+      } catch (error) {
+        console.warn("Не вдалося отримати реєстрацію service worker:", error);
+      }
+    }
+    if (registration && typeof registration.showNotification === "function") {
+      try {
+        await registration.showNotification(title, notificationOptions);
+        return;
+      } catch (error) {
+        console.warn("Не вдалося показати сповіщення через service worker:", error);
+      }
+    }
+    new window.Notification(title, notificationOptions);
   }
 
   function checkScheduledNotifications() {
@@ -424,34 +396,38 @@
 
     persistLastNotificationKey(notificationKey);
     const switchName = type === "on" ? "увімкнеться" : "вимкнеться";
-    try {
-      new window.Notification("Наближається перемикання світла", {
-        body: `Черга ${selectedQueue}: світло ${switchName} через ${minutesLeft} хв. (о ${formatTime(transition.transitionAt)})`,
-        tag: notificationKey,
-      });
-    } catch (error) {
-      console.error("Не вдалося показати сповіщення:", error);
-    }
-
-    if (alertSettings.volume > 0) {
-      initializeAudioContext()
-        .then((ready) => {
-          if (ready) playNotificationSound();
-        })
-        .catch((error) => console.error("Не вдалося відтворити сигнал сповіщення:", error));
-    }
+    showSystemNotification("Наближається перемикання світла", {
+      body: `Черга ${selectedQueue}: світло ${switchName} через ${minutesLeft} хв. (о ${formatTime(transition.transitionAt)})`,
+      tag: notificationKey,
+    }).catch((error) => console.error("Не вдалося показати сповіщення:", error));
     playVibration();
   }
 
-  async function testSignal() {
+  async function testNotification() {
+    if (!("Notification" in window)) {
+      elements.notificationPermission.textContent = "Цей браузер не підтримує системні сповіщення.";
+      return;
+    }
+
     try {
-      const audioReady = await initializeAudioContext();
-      if (audioReady) playNotificationSound();
-      else elements.notificationPermission.textContent = "Web Audio API не підтримується в цьому браузері.";
+      let permission = window.Notification.permission;
+      if (permission === "default") {
+        permission = await window.Notification.requestPermission();
+      }
+      if (permission !== "granted") {
+        elements.notificationPermission.textContent = permission === "denied"
+          ? "Дозвіл відхилено. Увімкніть сповіщення в налаштуваннях браузера."
+          : "Для тесту потрібен дозвіл на системні сповіщення.";
+        return;
+      }
+      await showSystemNotification("Тестове сповіщення", {
+        body: "Перевірка системного звуку та вібросигналу.",
+        tag: `test:${Date.now()}`,
+      });
       playVibration();
     } catch (error) {
-      console.error("Не вдалося відтворити тестовий сигнал:", error);
-      elements.notificationPermission.textContent = "Не вдалося відтворити звук. Перевірте налаштування браузера.";
+      console.error("Не вдалося надіслати тестове сповіщення:", error);
+      elements.notificationPermission.textContent = "Не вдалося надіслати тестове сповіщення.";
     }
   }
 
@@ -547,17 +523,6 @@
     return { transitionAt, nextState: transition.nextState };
   }
 
-  function showMapFeedback(message, duration = 4200) {
-    window.clearTimeout(mapFeedbackTimeout);
-    elements.mapFeedback.textContent = message;
-    elements.mapFeedback.hidden = false;
-    if (duration > 0) {
-      mapFeedbackTimeout = window.setTimeout(() => {
-        elements.mapFeedback.hidden = true;
-      }, duration);
-    }
-  }
-
   function showToast(message, duration = 2600) {
     window.clearTimeout(toastTimeout);
     elements.appToast.textContent = message;
@@ -622,325 +587,15 @@
     }
   }
 
-  function buildingSchedule(feature) {
-    if (!schedules || !feature || !feature.properties) return null;
-    const { provider, queue } = feature.properties;
-    const schedule = schedules.operators[provider] && schedules.operators[provider][queue];
-    return minuteStatesFor(schedule) ? schedule : null;
-  }
-
-  function buildingColor(feature, now = new Date()) {
-    const schedule = buildingSchedule(feature);
-    if (!schedule) return "#71717a";
-    const currentState = minuteStatesFor(schedule)[minuteOfDay(now)];
-    const transition = findNextTransition(now, schedule);
-    if (currentState === 1 && transition && transition.nextState === 0) return "#ffcc00";
-    return currentState === 1 ? "#00ff88" : "#ff3355";
-  }
-
-  function updateMapBuildingColors(force = false) {
-    if (!map || !mapBuildings || !schedules || !map.getSource("building-footprints")) return;
-    const now = new Date();
-    const colorSlot = `${now.toDateString()}-${now.getHours()}-${now.getMinutes()}`;
-    if (!force && colorSlot === lastMapColorSlot) return;
-    lastMapColorSlot = colorSlot;
-    const data = {
-      ...mapBuildings,
-      features: mapBuildings.features.map((feature) => ({
-        ...feature,
-        properties: {
-          ...feature.properties,
-          mapColor: buildingColor(feature, now),
-        },
-      })),
-    };
-    map.getSource("building-footprints").setData(data);
-  }
-
-  async function loadMapBuildings() {
-    if (mapBuildings || buildingsLoading) return;
-    buildingsLoading = true;
-    try {
-      const response = await fetch("./buildings.geojson", { cache: "no-store" });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      if (data.type !== "FeatureCollection" || !Array.isArray(data.features)) {
-        throw new Error("Невірний формат buildings.geojson");
-      }
-      mapBuildings = data;
-      mapSearchIndex = data.features.filter((feature) =>
-        feature.properties && typeof feature.properties.address === "string"
-      );
-      if (map && map.getSource("building-footprints")) {
-        map.getSource("building-footprints").setData(
-          schedules
-            ? {
-              ...mapBuildings,
-              features: mapBuildings.features.map((feature) => ({
-                ...feature,
-                properties: {
-                  ...feature.properties,
-                  mapColor: buildingColor(feature),
-                },
-              })),
-            }
-            : mapBuildings
-        );
-        lastMapColorSlot = "";
-        updateMapBuildingColors(true);
-      }
-      showMapFeedback(`Завантажено будинків: ${mapSearchIndex.length}`);
-    } catch (error) {
-      console.error("Не вдалося завантажити buildings.geojson:", error);
-      showMapFeedback("Не вдалося завантажити buildings.geojson. Перевірте файл і оновіть сторінку.", 0);
-    } finally {
-      buildingsLoading = false;
-    }
-  }
-
-  function initializeMap() {
-    if (map) {
-      map.resize();
-      return;
-    }
-    if (!window.maplibregl) {
-      showMapFeedback("Не вдалося завантажити MapLibre GL JS. Перевірте з'єднання.");
-      return;
-    }
-
-    try {
-      map = new window.maplibregl.Map({
-        container: "map-canvas",
-        style: "https://tiles.openfreemap.org/styles/dark",
-        center: [35.075, 48.515],
-        zoom: 15.5,
-        pitch: 50,
-        attributionControl: false,
-      });
-      map.addControl(new window.maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
-      map.addControl(new window.maplibregl.AttributionControl({ compact: true }), "bottom-right");
-      map.on("load", () => {
-        map.addSource("building-footprints", {
-          type: "geojson",
-          data: mapBuildings || { type: "FeatureCollection", features: [] },
-        });
-        map.addLayer({
-          id: "building-extrusions",
-          type: "fill-extrusion",
-          source: "building-footprints",
-          paint: {
-            "fill-extrusion-color": ["coalesce", ["get", "mapColor"], "#71717a"],
-            "fill-extrusion-height": 18,
-            "fill-extrusion-base": 0,
-            "fill-extrusion-opacity": 0.88,
-            "fill-extrusion-vertical-gradient": false,
-          },
-        });
-        map.on("click", "building-extrusions", (event) => {
-          const feature = event.features && event.features[0];
-          if (feature) selectMapBuilding(feature);
-        });
-        map.on("mouseenter", "building-extrusions", () => {
-          map.getCanvas().style.cursor = "pointer";
-        });
-        map.on("mouseleave", "building-extrusions", () => {
-          map.getCanvas().style.cursor = "";
-        });
-        if (schedules) updateMapBuildingColors(true);
-        map.resize();
-      });
-      map.on("error", (event) => {
-        console.error("Помилка завантаження мапи:", event.error);
-      });
-      loadMapBuildings();
-    } catch (error) {
-      console.error("Не вдалося ініціалізувати мапу:", error);
-      map = null;
-      showMapFeedback("Не вдалося відкрити мапу. Перевірте з'єднання та спробуйте ще раз.");
-    }
-  }
-
-  function centerOfBuilding(feature) {
-    const ring = feature.geometry && feature.geometry.type === "Polygon"
-      ? feature.geometry.coordinates[0]
-      : [];
-    if (!ring || ring.length === 0) return [35.075, 48.515];
-    const points = ring.slice(0, -1);
-    const total = points.reduce((center, point) => [center[0] + point[0], center[1] + point[1]], [0, 0]);
-    return [total[0] / points.length, total[1] / points.length];
-  }
-
-  function renderBuildingTimeline(hours) {
-    const states = hours ? minuteStatesFor(hours) : null;
-    const now = new Date();
-    const currentMinute = minuteOfDay(now);
-    elements.buildingTimeline.replaceChildren();
-    for (let hour = 0; hour < 24; hour += 1) {
-      const cell = document.createElement("span");
-      const state = states && states[hour * 60 + (hour === now.getHours() ? now.getMinutes() : 0)];
-      const hasLight = state === 1;
-      cell.className = `sheet-hour${states ? (hasLight ? " is-powered" : "") : " is-unknown"}${hour === now.getHours() ? " is-current" : ""}`;
-      if (states) {
-        const colors = [];
-        let runStart = 0;
-        let runState = states[hour * 60];
-        for (let minute = 1; minute <= 60; minute += 1) {
-          const nextState = minute < 60 ? states[hour * 60 + minute] : null;
-          if (nextState !== runState) {
-            colors.push(`${runState ? "rgba(0, 255, 136, 0.76)" : "rgba(255, 51, 85, 0.78)"} ${runStart / 60 * 100}% ${minute / 60 * 100}%`);
-            runStart = minute;
-            runState = nextState;
-          }
-        }
-        cell.style.background = `linear-gradient(to right, ${colors.join(", ")})`;
-      }
-      cell.title = `${String(hour).padStart(2, "0")}:00 — ${states ? (hasLight ? "світло є" : "світла немає") : "графік недоступний"}`;
-      cell.setAttribute("aria-label", cell.title);
-      elements.buildingTimeline.append(cell);
-    }
-    if (states) {
-      const marker = document.createElement("span");
-      marker.className = "sheet-now-marker";
-      marker.style.setProperty("--now-position", `${(currentMinute + now.getSeconds() / 60) / 1440 * 100}%`);
-      marker.setAttribute("aria-hidden", "true");
-      elements.buildingTimeline.append(marker);
-    }
-  }
-
-  function renderBuildingSheet() {
-    if (!selectedMapBuilding) return;
-    const feature = selectedMapBuilding;
-    const properties = feature.properties || {};
-    const schedule = buildingSchedule(feature);
-    const now = new Date();
-    const states = schedule && minuteStatesFor(schedule);
-    const hasLight = Boolean(states && states[minuteOfDay(now)] === 1);
-    const transition = schedule && findNextTransition(now, schedule);
-    const turnsOffNext = Boolean(hasLight && transition && transition.nextState === 0);
-    const statusClass = !schedule ? "" : (turnsOffNext ? "is-soon" : (hasLight ? "is-powered" : "is-outage"));
-
-    elements.buildingAddress.textContent = properties.address || "Адреса невідома";
-    elements.buildingQueue.textContent = `${properties.provider || "Оператор невідомий"} • Черга ${properties.queue || "—"}`;
-    elements.buildingStatusDot.className = `building-status-dot${statusClass ? ` ${statusClass}` : ""}`;
-
-    if (!schedule) {
-      elements.buildingStatus.textContent = "Немає даних графіка";
-      elements.buildingCountdown.textContent = "--:--:--";
-      elements.buildingCountdown.title = "Для цієї черги немає даних у schedule.json";
-    } else {
-      elements.buildingStatus.textContent = turnsOffNext
-        ? "Є світло · скоро відключення"
-        : (hasLight ? "Є світло" : "Світла немає");
-      if (transition) {
-        const secondsLeft = Math.max(0, Math.floor((transition.transitionAt.getTime() - now.getTime()) / 1000));
-        elements.buildingCountdown.textContent = formatCountdown(secondsLeft);
-        elements.buildingCountdown.title = `${transition.nextState ? "До увімкнення" : "До відключення"} о ${formatTime(transition.transitionAt)}`;
-      } else {
-        elements.buildingCountdown.textContent = "--:--:--";
-        elements.buildingCountdown.title = "Запланованих перемикань немає";
-      }
-    }
-    renderBuildingTimeline(schedule);
-  }
-
-  function selectMapBuilding(feature, shouldFlyTo = false) {
-    selectedMapBuilding = feature;
-    elements.mapAddressSearch.value = feature.properties && feature.properties.address
-      ? feature.properties.address
-      : "";
-    elements.mapSearchResults.hidden = true;
-    elements.mapAddressSearch.setAttribute("aria-expanded", "false");
-    elements.buildingSheet.hidden = false;
-    renderBuildingSheet();
-    if (shouldFlyTo) {
-      map.flyTo({ center: centerOfBuilding(feature), zoom: 18, pitch: 55, duration: 900 });
-    }
-  }
-
-  function renderMapSearchResults() {
-    const query = elements.mapAddressSearch.value.trim().toLocaleLowerCase("uk-UA");
-    elements.mapSearchResults.replaceChildren();
-    if (query.length < 2 || mapSearchIndex.length === 0) {
-      elements.mapSearchResults.hidden = true;
-      elements.mapAddressSearch.setAttribute("aria-expanded", "false");
-      return;
-    }
-
-    const matches = mapSearchIndex.filter((feature) =>
-      feature.properties.address.toLocaleLowerCase("uk-UA").includes(query)
-    ).slice(0, 7);
-    if (matches.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "map-search-option";
-      empty.textContent = "Адресу не знайдено";
-      elements.mapSearchResults.append(empty);
-    } else {
-      matches.forEach((feature) => {
-        const option = document.createElement("button");
-        option.type = "button";
-        option.className = "map-search-option";
-        option.setAttribute("role", "option");
-        option.textContent = feature.properties.address;
-        option.addEventListener("click", () => selectMapBuilding(feature, true));
-        elements.mapSearchResults.append(option);
-      });
-    }
-    elements.mapSearchResults.hidden = false;
-    elements.mapAddressSearch.setAttribute("aria-expanded", "true");
-  }
-
-  function showSelectedSearchResult() {
-    const firstResult = elements.mapSearchResults.querySelector('[role="option"]');
-    if (firstResult) firstResult.click();
-  }
-
   function switchTab(tab) {
-    const showMap = tab === "map";
     const showSettings = tab === "settings";
-    elements.chartsView.hidden = showMap || showSettings;
-    elements.mapView.hidden = !showMap;
+    elements.chartsView.hidden = showSettings;
     elements.settingsView.hidden = !showSettings;
-    elements.chartsTab.setAttribute("aria-selected", String(!showMap && !showSettings));
-    elements.mapTab.setAttribute("aria-selected", String(showMap));
+    elements.chartsTab.setAttribute("aria-selected", String(!showSettings));
     elements.settingsTab.setAttribute("aria-selected", String(showSettings));
-    document.body.classList.toggle("map-active", showMap);
-    if (showMap) {
-      initializeMap();
-      window.setTimeout(() => {
-        if (map) map.resize();
-      }, 80);
-    } else if (showSettings) {
+    if (showSettings) {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
-  }
-
-  function locateUser() {
-    if (!map || !window.maplibregl) {
-      showMapFeedback("Мапа ще не готова для геолокації.");
-      return;
-    }
-    if (!navigator.geolocation) {
-      showMapFeedback("Геолокація не підтримується цим браузером.");
-      return;
-    }
-    elements.mapGeolocate.disabled = true;
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const center = [position.coords.longitude, position.coords.latitude];
-        if (geolocationMarker) geolocationMarker.remove();
-        geolocationMarker = new window.maplibregl.Marker({ color: "#a855f7" })
-          .setLngLat(center)
-          .addTo(map);
-        map.flyTo({ center, zoom: 16.5, pitch: 50, essential: true });
-        elements.mapGeolocate.disabled = false;
-      },
-      (error) => {
-        console.warn("Не вдалося визначити місцезнаходження:", error.message);
-        showMapFeedback("Не вдалося отримати геолокацію. Перевірте дозвіл браузера.");
-        elements.mapGeolocate.disabled = false;
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
-    );
   }
 
   function renderStatus() {
@@ -949,6 +604,25 @@
     const states = minuteStatesFor(schedule);
     const hasLight = states[minuteOfDay(now)] === 1;
     const transition = findNextTransition(now, schedule);
+    const operationalAlerts = schedules.operational_alerts || {};
+    const queueAlerts = elements.operatorSelect.value === "ДТЕК"
+      ? [
+          ...(Array.isArray(operationalAlerts[selectedQueue])
+            ? operationalAlerts[selectedQueue]
+            : typeof operationalAlerts[selectedQueue] === "string"
+              ? [operationalAlerts[selectedQueue]]
+              : []),
+          ...(Array.isArray(operationalAlerts.all)
+            ? operationalAlerts.all
+            : typeof operationalAlerts.all === "string"
+              ? [operationalAlerts.all]
+              : []),
+        ]
+      : [];
+    elements.operationalAlert.hidden = queueAlerts.length === 0;
+    elements.operationalAlert.textContent = [...new Set(queueAlerts)]
+      .map((alert) => `Оперативна зміна: ${alert}`)
+      .join("\n");
 
     elements.queueLabel.textContent = selectedQueue;
     elements.powerStatus.textContent = hasLight ? "СВІТЛО Є" : "СВІТЛА НЕМАЄ";
@@ -1093,9 +767,6 @@
   }
 
   async function loadSchedule() {
-    elements.refreshSchedule.disabled = true;
-    elements.refreshSchedule.classList.add("is-loading");
-    elements.refreshSchedule.setAttribute("aria-busy", "true");
     try {
       const response = await fetch("./schedule.json", { cache: "no-store" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -1110,9 +781,7 @@
       elements.countdown.hidden = false;
       elements.nextSwitch.hidden = false;
       renderSchedule();
-      updateMapBuildingColors(true);
       checkScheduledNotifications();
-      if (!elements.mapView.hidden) showMapFeedback("Дані успішно оновлено", 2200);
     } catch (error) {
       console.error("Не вдалося завантажити графік:", error);
       elements.scheduleError.hidden = false;
@@ -1123,15 +792,9 @@
         elements.countdownLabel.hidden = true;
         elements.countdown.hidden = true;
         elements.nextSwitch.hidden = true;
-        updateMapBuildingColors(true);
       } else {
         elements.scheduleError.textContent = "Не вдалося оновити графік. Показано останні завантажені дані.";
       }
-      if (!elements.mapView.hidden) showMapFeedback("Не вдалося оновити дані. Збережено попередній графік.", 4200);
-    } finally {
-      elements.refreshSchedule.disabled = false;
-      elements.refreshSchedule.classList.remove("is-loading");
-      elements.refreshSchedule.removeAttribute("aria-busy");
     }
   }
 
@@ -1150,11 +813,18 @@
   }
 
   function openServiceLink(event) {
-    const anchor = event.target.closest(".service-copy a");
+    const anchor = event.target.closest(".service-copy a, .complaint-provider-link");
     if (!anchor) return;
     const url = new URL(anchor.href, window.location.href);
     const telegram = getTelegramWebApp();
-    if (!telegram || !/^https?:$/.test(url.protocol)) return;
+    if (!/^https?:$/.test(url.protocol)) return;
+    if (!telegram) {
+      if (anchor.matches(".complaint-provider-link")) {
+        event.preventDefault();
+        window.open(url.href, "_blank", "noopener,noreferrer");
+      }
+      return;
+    }
     if (/^(www\.)?t\.me$/.test(url.hostname) && typeof telegram.openTelegramLink === "function") {
       event.preventDefault();
       telegram.openTelegramLink(url.href);
@@ -1171,7 +841,6 @@
       renderHome();
     }
   });
-  elements.refreshSchedule.addEventListener("click", loadSchedule);
   elements.detailsButton.addEventListener("click", () => {
     renderDetailedIntervals();
     elements.detailsDialog.showModal();
@@ -1230,19 +899,11 @@
 
     elements.notificationsToggle.disabled = true;
     try {
-      const audioPreparation = initializeAudioContext().catch((error) => {
-        console.error("Не вдалося підготувати звук сповіщень:", error);
-        return false;
-      });
       const permission = await window.Notification.requestPermission();
       alertSettings.enabled = permission === "granted";
       persistAlertSettings();
       updateAlertSettingsUI();
       if (permission === "granted") {
-        const audioReady = await audioPreparation;
-        if (!audioReady) {
-          elements.notificationPermission.textContent = "Сповіщення дозволені; звук можна перевірити кнопкою тесту.";
-        }
         checkScheduledNotifications();
       } else if (permission === "denied") {
         elements.notificationPermission.textContent = "Дозвіл відхилено. Увімкніть сповіщення в налаштуваннях браузера.";
@@ -1261,19 +922,19 @@
     alertSettings.vibration = elements.vibrationToggle.checked;
     persistAlertSettings();
   });
-  elements.notificationVolume.addEventListener("input", () => {
-    alertSettings.volume = Number(elements.notificationVolume.value);
-    elements.volumeValue.value = `${alertSettings.volume}%`;
-    elements.volumeValue.textContent = `${alertSettings.volume}%`;
+  elements.systemSoundToggle.addEventListener("change", () => {
+    alertSettings.systemSound = elements.systemSoundToggle.checked;
     persistAlertSettings();
   });
-  elements.testSignal.addEventListener("click", testSignal);
+  elements.testSignal.addEventListener("click", testNotification);
   elements.copyDonationCard.addEventListener("click", copyDonationCardNumber);
-  document.addEventListener("pointerdown", () => {
-    if (!alertSettings.enabled || audioContext) return;
-    initializeAudioContext()
-      .catch((error) => console.error("Не вдалося підготувати звук сповіщень:", error));
-  }, { once: true });
+  elements.complaintToggle.addEventListener("click", () => {
+    const expanded = elements.complaintToggle.getAttribute("aria-expanded") !== "true";
+    elements.complaintToggle.setAttribute("aria-expanded", String(expanded));
+    elements.complaintProviders.classList.toggle("is-open", expanded);
+    elements.complaintProviders.setAttribute("aria-hidden", String(!expanded));
+    elements.complaintProviders.inert = !expanded;
+  });
   elements.supportLink.addEventListener("click", (event) => {
     const telegram = getTelegramWebApp();
     if (telegram && typeof telegram.openTelegramLink === "function") {
@@ -1284,29 +945,7 @@
   document.addEventListener("click", openServiceLink);
 
   elements.chartsTab.addEventListener("click", () => switchTab("charts"));
-  elements.mapTab.addEventListener("click", () => switchTab("map"));
   elements.settingsTab.addEventListener("click", () => switchTab("settings"));
-  elements.mapAddressSearch.addEventListener("input", renderMapSearchResults);
-  elements.mapAddressSearch.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      showSelectedSearchResult();
-    } else if (event.key === "Escape") {
-      elements.mapSearchResults.hidden = true;
-      elements.mapAddressSearch.setAttribute("aria-expanded", "false");
-    }
-  });
-  document.addEventListener("click", (event) => {
-    if (!event.target.closest(".map-search-shell")) {
-      elements.mapSearchResults.hidden = true;
-      elements.mapAddressSearch.setAttribute("aria-expanded", "false");
-    }
-  });
-  elements.mapGeolocate.addEventListener("click", locateUser);
-  elements.mapSheetClose.addEventListener("click", () => {
-    selectedMapBuilding = null;
-    elements.buildingSheet.hidden = true;
-  });
 
   elements.operatorSelect.addEventListener("change", () => {
     elements.operatorBadge.textContent = elements.operatorSelect.value;
@@ -1354,8 +993,6 @@
       renderStatus();
       renderTimeline();
     }
-    updateMapBuildingColors();
-    renderBuildingSheet();
   }, 1000);
 
   if ("serviceWorker" in navigator) {
